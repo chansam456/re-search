@@ -5,6 +5,9 @@ import json
 import feedparser
 import httpx
 
+import argparse
+from tempfile import NamedTemporaryFile
+
 from pipeline.merge import merge_papers
 from pipeline.rank import rank_papers
 
@@ -47,7 +50,7 @@ def fetch_arxiv() -> bytes:
             "search_query": "cat:cs.LG OR cat:cs.CL",
             "sortBy": "submittedDate",
             "sortOrder": "descending",
-            "max_results": 5,
+            "max_results": 50,
         },
         timeout=15.0,
     )
@@ -59,12 +62,30 @@ def fetch_arxiv() -> bytes:
     return response.content
 
 def main():
-    output = Path("web/public/data/feed.json")
+    parser = argparse.ArgumentParser(description="Refresh the arXiv feed")
+    parser.add_argument(
+        "--out", type=Path, default=Path("web/public/data/feed.json")
+    )
+
+    history = parser.add_mutually_exclusive_group()
+    history.add_argument("--previous", type=Path)
+    history.add_argument("--bootstrap", action="store_true")
+
+    args = parser.parse_args()
+
+    output = args.out
     previous = []
 
     if output.exists():
         data = json.loads(output.read_text(encoding="utf-8"))
         previous = data["items"]
+
+    if not args.bootstrap:
+        previous_path = args.previous if args.previous is not None else output
+        data = json.loads(previous_path.read_text(encoding="utf-8"))
+        previous = data["items"]
+        if not isinstance(previous, list):
+            raise ValueError(f"Expected an items list in {previous_path}")
 
     incoming = parse_arxiv(fetch_arxiv())
     if not incoming:
