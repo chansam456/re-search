@@ -5,6 +5,9 @@ import json
 import feedparser
 import httpx
 
+from pipeline.merge import merge_papers
+from pipeline.rank import rank_papers
+
 def parse_arxiv(xml: bytes) -> list[dict]:
     feed = feedparser.parse(xml)
     papers = []
@@ -56,18 +59,35 @@ def fetch_arxiv() -> bytes:
     return response.content
 
 def main():
-    papers = parse_arxiv(fetch_arxiv())
-    if not papers:
+    output = Path("web/public/data/feed.json")
+    previous = []
+
+    if output.exists():
+        data = json.loads(output.read_text(encoding="utf-8"))
+        previous = data["items"]
+
+    incoming = parse_arxiv(fetch_arxiv())
+    if not incoming:
         raise RuntimeError("arXiv returned no papers...")
 
+    # merge previous and incoming papers
+    papers = merge_papers(previous, incoming)
+
+    if not papers:
+        raise RuntimeError("No recent papers found.")
+
+    now = datetime.now(timezone.utc)
+    papers = rank_papers(papers, now=now)
     feed = {
-        "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "generatedAt": now.isoformat(),
         "items": papers,
     }
 
-    output = Path("web/public/data/feed.json")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(feed, indent=2) + "\n", encoding="utf-8")
+
+    print(f"fetched {len(incoming)} papers")
+    print(f"with {len(previous)} previously stored papers")
     print(f"wrote {len(papers)} papers to {output}")
 
 if __name__ == "__main__":
