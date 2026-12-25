@@ -17,7 +17,13 @@ type Feed = {
 function App() {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Paper[]>(() => {
+    const stored = localStorage.getItem('research:v1:saved')
+    return stored ? JSON.parse(stored) : []
+  });
+  const [showSaved, setShowSaved] = useState(false);
 
+  // Load the paper feed data
   useEffect(() => {
     async function loadFeed() {
       try {
@@ -39,27 +45,69 @@ function App() {
     void loadFeed()
   }, [])
 
+  // Update saved papers in localStorage
+  useEffect(() => {
+      localStorage.setItem('research:v1:saved', JSON.stringify(saved))
+    }, [saved])
+  
+  // Toggling save property
+  function toggleSave(paper: Paper) {
+    setSaved(previous => {
+      const isSaved = previous.some(item => item.id === paper.id)
+
+      if (isSaved) {
+        return previous.filter(item => item.id !== paper.id)
+      }
+
+      return [...previous, paper]
+    })
+  }
+
+  const papers = showSaved ? saved : (feed?.items ?? [])
+
   return (
     <main>
       <h1>ReSearch</h1>
 
-      {error && <p role="alert">{error}</p>}
-      {!feed && !error && <p>Loading papers…</p>}
+      <button onClick={() => setShowSaved(false)}>
+        Feed
+      </button>
 
-      {feed && (
-        <>
-          <p>Last updated {new Date(feed.generatedAt).toLocaleString()}</p>
-          <ul>
-            {feed.items.map((paper) => (
-              <li key={paper.id}>
-                <h2><a href={paper.url}>{paper.title}</a></h2>
-                <p>{paper.authors.join(', ')}</p>
-                {paper.pdfUrl && <a href={paper.pdfUrl}>PDF</a>}
-              </li>
-            ))}
-          </ul>
-        </>
+      <button onClick={() => setShowSaved(true)}>
+        Saved ({saved.length})
+      </button>
+
+      {!showSaved && error && <p role="alert">{error}</p>}
+
+      {!showSaved && !feed && !error && <p>Loading papers...</p>}
+
+      {!showSaved && feed && (
+        <p>Last updated {new Date(feed.generatedAt).toLocaleString()}</p>
       )}
+
+      {showSaved && papers.length === 0 && (
+        <p>No saved papers yet.</p>
+      )}
+
+      <ul>
+        {papers.map(paper => (
+          <li key={paper.id}>
+            <h2>
+              <a href={paper.url}>{paper.title}</a>
+            </h2>
+
+            <p>{paper.authors.join(', ')}</p>
+
+            {paper.pdfUrl && <a href={paper.pdfUrl}>PDF</a>}
+
+            <button onClick={() => toggleSave(paper)}>
+              {saved.some(item => item.id === paper.id)
+                ? 'Unsave'
+                : 'Save'}
+            </button>
+          </li>
+        ))}
+      </ul>
     </main>
   )
 }
