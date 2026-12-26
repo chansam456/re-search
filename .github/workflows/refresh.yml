@@ -7,6 +7,8 @@ on:
         description: Start with an empty feed history
         type: boolean
         default: false
+  schedule:
+    - cron: '17 14 * * 1,4'
 
 # Serialize runs so two refreshes don't build from the same old feed.
 concurrency:
