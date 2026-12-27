@@ -41,6 +41,7 @@ def collect(client, now, cache, state, baseline=False):
     statuses = {}
     seeds = []
     for name, fetch in sources.items():
+        print(f"{name}: starting retrieval", flush=True)
         try:
             result = fetch()
         except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as error:
@@ -92,6 +93,7 @@ def collect(client, now, cache, state, baseline=False):
 
 def publish(output, now, previous, state, cache, client, baseline=False):
     edition = now.date().isoformat()
+    print(f"Building edition {edition}", flush=True)
     identities = state.setdefault("identities", {})
     old_items = previous.get("items", [])
     if old_items and "editionId" not in previous:
@@ -101,6 +103,7 @@ def publish(output, now, previous, state, cache, client, baseline=False):
     cutoff = (now - timedelta(days=HISTORY_DAYS)).date().isoformat()
     history = {day: ids for day, ids in state.get("history", {}).items() if cutoff <= day < edition}
     records, statuses, seeds = collect(client, now, cache, state, baseline)
+    print(f"Merging and shortlisting {len(records)} retrieved records", flush=True)
     merge_candidates(seeds, identities)
     merged = merge_candidates(records, identities)
     # A graph response directly verifies the seed-to-candidate relationship.
@@ -118,14 +121,19 @@ def publish(output, now, previous, state, cache, client, baseline=False):
         raise RuntimeError("No eligible papers. Keeping the previous deployment.")
 
     vector_cache = cache / "vectors.json"
+    print(f"Enriching conference abstracts for a pool of {len(candidates)} candidates", flush=True)
     conferences.add_abstracts(client, candidates, cache)
+    print(f"Preparing embeddings for {len(candidates)} candidates and {len(seeds)} seeds", flush=True)
     enrich_embeddings(candidates + seeds, old_items + read(vector_cache, []))
     save(vector_cache, [{k: p[k] for k in ("id", "title", "summary", "embedding", "embeddingModel")}
                         for p in candidates + seeds if p.get("embedding")])
     score_seeds(pool, seeds)
+    print("Ranking candidates and filling source quotas", flush=True)
     items = select_edition(pool)
     if not baseline:
+        print(f"Checking author affiliations for {len(items)} selected papers", flush=True)
         enrich_affiliations(items, old_items)
+        print(f"Checking citations for {len(candidates)} candidates", flush=True)
         enrich_citations(candidates, old_items, client)
     for candidate in candidates:
         if "references" in candidate:
@@ -166,6 +174,7 @@ def publish(output, now, previous, state, cache, client, baseline=False):
     for source, ids in pool["lists"].items():
         print(f"{source}: {len(ids)} eligible, {counts[source]}/{SETTINGS['quota']} selected")
 
+    print("Writing the feed, candidate pool, state, and available archives", flush=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as directory:
         stage = Path(directory)

@@ -20,6 +20,7 @@ def encode(papers: list[dict]):
     from adapters import AutoAdapterModel
     from transformers import AutoTokenizer
 
+    print("Loading SPECTER2 from the Hugging Face cache or downloading missing model files", flush=True)
     tokenizer = AutoTokenizer.from_pretrained(BASE)
     model = AutoAdapterModel.from_pretrained(BASE)
     model.load_adapter(MODEL, source="hf", load_as="specter2", set_active=True)
@@ -37,6 +38,7 @@ def encode(papers: list[dict]):
         with torch.inference_mode():
             vectors = model(**inputs).last_hidden_state[:, 0, :].tolist()
         yield from vectors
+        print(f"Encoded {start + len(batch)}/{len(papers)} new embeddings", flush=True)
 
 
 def enrich_embeddings(papers: list[dict], previous: list[dict]) -> None:
@@ -58,6 +60,7 @@ def enrich_embeddings(papers: list[dict], previous: list[dict]) -> None:
             paper.pop("embeddingModel", None)
             pending.append(paper)
 
+    print(f"Embeddings: {len(papers) - len(pending)} reused, {len(pending)} to compute", flush=True)
     if not pending:
         return
     try:
