@@ -3,22 +3,24 @@
   font-family: ui-sans-serif, system-ui, sans-serif;
   color-scheme: light;
   color: #202020;
-  background: #fff;
+  background: #f4f4f3;
   font-synthesis: none;
   --surface: #fff;
-  --raised: #f4f4f4;
-  --border: #dedede;
-  --muted: #626262;
+  --raised: #ebebea;
+  --border: #d9d9d7;
+  --divider: #e6e6e4;
+  --muted: #585858;
   --accent: #292929;
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
   color: #ececec;
-  background: #212121;
-  --surface: #262626;
-  --raised: #303030;
-  --border: #424242;
+  background: #181819;
+  --surface: #222223;
+  --raised: #2e2e30;
+  --border: #3b3b3d;
+  --divider: #333335;
   --muted: #b5b5b5;
   --accent: #ededed;
 }

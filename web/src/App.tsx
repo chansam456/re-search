@@ -1,27 +1,28 @@
 import { useEffect, useState } from 'react'
 import './App.css'
+import ReadingMap from './ReadingMap'
 
-type Paper = {
-  id: string,
-  title: string,
-  authors: string[],
-  url: string,
-  pdfUrl?: string
-  summary?: string
-  publishedAt?: string
-  categories?: string[]
-  tags?: string[]
-  score?: number
-}
-
-type Feed = {
-  generatedAt: string,
-  items: Paper[]
-}
+import type { Paper, Feed, Bucket, Pool } from './lib/papers'
+import { buckets } from './lib/ranking'
+import { canonical, loadEdition, saveEdition, readLocal, writeLocal } from './lib/history'
 
 const finishedStorageKey = 'research:finished'
 
+const labels = { scholar: 'Semantic Scholar', conference: 'Conferences', arxiv: 'arXiv' }
+const dataRoot = import.meta.env.BASE_URL + 'data/'
+
 function App() {
+  const [source, setSource] = useState<Bucket | ''>('')
+  const [archive, setArchive] = useState('')
+  const [catalogs, setCatalogs] = useState<Record<string, Paper[]>>({})
+  const [archiveError, setArchiveError] = useState('')
+  const [year, setYear] = useState('')
+  const [track, setTrack] = useState('')
+  const [presentation, setPresentation] = useState('')
+  const [limit, setLimit] = useState(30)
+  const [negative, setNegative] = useState<Paper[]>(() => readLocal('research:negative', []))
+  const [pool, setPool] = useState<Pool | null>(null)
+  const [fallback, setFallback] = useState(false)
   const [feed, setFeed] = useState<Feed | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<Paper[]>(() => {
@@ -49,9 +50,9 @@ function App() {
       const stored = localStorage.getItem('research:v1:theme')
       if (stored === 'light' || stored === 'dark') return stored
     } catch {
-      // Use the system preference when storage is unavailable.
+      // The default theme is available without storage.
     }
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+    return 'dark'
   })
 
   useEffect(() => {
@@ -65,27 +66,78 @@ function App() {
 
   const [sort, setSort] = useState('ranked')
 
-  // Load the paper feed data
   useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
     async function loadFeed() {
-      try {
-        const response = await fetch(
-          `${import.meta.env.BASE_URL}data/feed.json`
-        )
-
-        if (!response.ok) {
-          throw new Error(`could not load feed (${response.status})`)
+      const response = await fetch(dataRoot + 'feed.json', { signal })
+      if (!response.ok) throw new Error('Could not load the feed')
+      const data: Feed = await response.json()
+      if (signal.aborted) return
+      setFeed(data)
+      const aliases = data.aliases ?? {}
+      const refreshHistory = (items: Paper[]) => {
+        const current = new Map(items.map(p => [p.id, p]))
+        function refresh(old: Paper) {
+          const paper = current.get(old.id)
+          if (!paper) return old
+          return {
+            ...paper, references: paper.references ?? old.references,
+            embedding: paper.embedding ?? old.embedding,
+            embeddingModel: paper.embeddingModel ?? old.embeddingModel,
+          }
         }
-
-        const data: Feed = await response.json()
-        setFeed(data)
-      } catch(error) {
-        setError(error instanceof Error ? error.message : 'could not load the feed')
+        setSaved(previous => canonical(previous, aliases).map(refresh))
+        setFinished(previous => Object.fromEntries(
+          canonical(Object.values(previous), aliases).map(p => [p.id, refresh(p)]),
+        ))
+      }
+      refreshHistory(data.items)
+      setNegative(previous => canonical(previous, aliases))
+      if (!data.candidateUrl) return
+      try {
+        const response = await fetch(dataRoot + data.candidateUrl, { signal })
+        if (!response.ok) throw new Error('Candidates unavailable')
+        const candidates: Pool = await response.json()
+        if (signal.aborted) return
+        const edition = loadEdition(data, candidates)
+        refreshHistory(Object.values(candidates.papers))
+        setFeed({ ...data, items: edition })
+        setPool(candidates)
+      } catch {
+        if (!signal.aborted) setFallback(true)
       }
     }
-
-    void loadFeed()
+    loadFeed().catch(() => {
+      if (!signal.aborted) setError('Could not load the feed')
+    })
+    return () => controller.abort()
   }, [])
+
+  useEffect(() => {
+    if (pool && feed) saveEdition(pool, feed.items)
+  }, [pool, feed])
+
+  useEffect(() => writeLocal('research:negative', negative), [negative])
+
+  async function openArchive(name: string) {
+    setArchive(name)
+    setPresentation('')
+    setYear('')
+    setTrack('')
+    setArchiveError('')
+    setLimit(30)
+    const file = feed?.archives?.[name]
+    if (!file || catalogs[name]) return
+    try {
+      const response = await fetch(dataRoot + file)
+      if (!response.ok) throw new Error()
+      const rows: Paper[] = await response.json()
+      setCatalogs(old => ({ ...old, [name]: rows }))
+    } catch {
+      setArchiveError(name)
+    }
+  }
 
   // Update saved papers in localStorage
   useEffect(() => {
@@ -140,8 +192,17 @@ function App() {
     })
   }
 
-  const items = feed?.items ?? []
-  const current = new Map(items.map(paper => [paper.id, paper]))
+  const edition = feed?.items ?? []
+  const items = archive ? catalogs[archive] ?? [] : edition
+  const dismissed = new Set(negative.map(p => p.id))
+  const venues = items.flatMap(p => p.venues ?? [])
+  const years = [...new Set(venues.map(v => String(v.year)))].sort().reverse()
+  const tracks = [...new Set(venues.map(v => v.track))]
+  const formats = [...new Set(venues.flatMap(v => v.presentation ? [v.presentation] : []))]
+  const counts = buckets.map(key => ({
+    key, count: edition.filter(p => (p.bucket ?? 'arxiv') === key).length,
+  }))
+  const current = new Map(edition.map(paper => [paper.id, paper]))
   const bookmarked = saved.map(paper => current.get(paper.id) ?? paper)
   const finishedPapers = Object.values(finished).map(paper => current.get(paper.id) ?? paper)
   const savedIds = new Set(saved.map(paper => paper.id))
@@ -150,13 +211,18 @@ function App() {
   const search = query.trim().toLowerCase()
 
   const papers = items.filter(paper => {
+    if (!archive && source && (paper.bucket ?? 'arxiv') !== source) return false
+    if ((presentation || year || track) && !paper.venues?.some(v =>
+      (!presentation || v.presentation === presentation) &&
+      (!year || String(v.year) === year) && (!track || v.track === track)
+    )) return false
     if (activeTopic && !paper.tags?.includes(activeTopic)) return false
     return [paper.title, paper.summary, ...paper.authors].some(
       field => field?.toLowerCase().includes(search),
     )
   })
 
-  papers.sort((a, b) => {
+  if (sort !== 'ranked' || !feed?.editionId) papers.sort((a, b) => {
     if (sort === 'ranked') {
       const difference = (b.score ?? 0) - (a.score ?? 0)
       if (difference) return difference
@@ -168,6 +234,10 @@ function App() {
 
   function clearFilters() {
     setQuery('')
+    setSource('')
+    setPresentation('')
+    setYear('')
+    setTrack('')
     setTopic('')
   }
 
@@ -180,6 +250,7 @@ function App() {
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
         </header>
+        <ReadingMap papers={finished} />
         <div className="intro">
           <h1>Your research feed</h1>
           <div className="search">
@@ -202,7 +273,7 @@ function App() {
                 <li key={paper.id} className="saved-card">
                   <div>
                     <a className="saved-title" href={paper.url}>{paper.title}</a>
-                    <p className="authors">{paper.authors.join(', ')}</p>
+                    <p className="authors">{paper.authors.slice(0, 5).join(', ')}</p>
                     {finishedButton(paper)}
                   </div>
                   <button className="icon-button is-saved" type="button" aria-label={`Remove bookmark for ${paper.title}`}
@@ -228,7 +299,7 @@ function App() {
                 <li key={paper.id} className="saved-card">
                   <div>
                     <a className="saved-title" href={paper.url}>{paper.title}</a>
-                    <p className="authors">{paper.authors.join(', ')}</p>
+                    <p className="authors">{paper.authors.slice(0, 5).join(', ')}</p>
                     {finishedButton(paper)}
                   </div>
                 </li>
@@ -240,36 +311,87 @@ function App() {
         <section aria-labelledby="new-heading">
           <div className="feed-heading">
             <div className="section-heading">
-              <h2 id="new-heading">New papers</h2>
+              <h2 id="new-heading">{archive ? archive + ' archive' : 'New papers'}</h2>
               {feed && <span className="count">{papers.length}</span>}
             </div>
             <div className="filters">
+              {feed?.archives && (
+                <select aria-label="Browse conference archive" value={archive} onChange={event => void openArchive(event.target.value)}>
+                  <option value="">This edition</option>
+                  {Object.keys(feed.archives).map(name => <option key={name}>{name}</option>)}
+                </select>
+              )}
+              {years.length > 1 && (
+                <select aria-label="Conference year" value={year} onChange={event => setYear(event.target.value)}>
+                  <option value="">All years</option>
+                  {years.map(name => <option key={name}>{name}</option>)}
+                </select>
+              )}
+              {tracks.length > 1 && (
+                <select aria-label="Track" value={track} onChange={event => setTrack(event.target.value)}>
+                  <option value="">All tracks</option>
+                  {tracks.map(name => <option key={name}>{name}</option>)}
+                </select>
+              )}
+              {formats.length > 0 && (
+                <select aria-label="Presentation" value={presentation} onChange={event => setPresentation(event.target.value)}>
+                  <option value="">All formats</option>
+                  {formats.map(name => <option key={name}>{name}</option>)}
+                </select>
+              )}
               <select aria-label="Filter by topic" value={activeTopic} onChange={event => setTopic(event.target.value)}>
                 <option value="">All topics</option>
                 {topics.map(name => <option key={name}>{name}</option>)}
               </select>
               <select aria-label="Sort papers" value={sort} onChange={event => setSort(event.target.value)}>
-                <option value="ranked">Ranked</option>
+                <option value="ranked">{archive ? 'Catalog order' : 'Ranked'}</option>
                 <option value="newest">Newest</option>
               </select>
             </div>
           </div>
 
+          {!archive && feed?.editionId && (
+            <div className="sources">
+              <button aria-pressed={!source} onClick={() => setSource('')}>All</button>
+              {counts.map(({ key, count }) => (
+                <button key={key} aria-pressed={source === key} onClick={() => setSource(key)}>
+                  {labels[key]} · {count}
+                </button>
+              ))}
+            </div>
+          )}
+          {fallback && <p role="status">Showing the default edition. Personalization data is unavailable.</p>}
+          {!archive && feed?.editionId && counts.map(({ key, count }) => {
+            const status = feed.sourceStatus?.[key]
+            if (count >= (pool?.settings.quota ?? 10) && status === 'ok') return null
+            return <p className="authors" key={key}>{labels[key]} · {status === 'ok' ? 'Limited eligible papers' : status} · {count} available</p>
+          })}
+          {archive && !catalogs[archive] && <p role="status">{archiveError === archive ? 'Archive unavailable' : 'Loading archive…'}</p>}
           {error && <p className="empty" role="alert">{error}</p>}
           {!feed && !error && <p className="empty" role="status">Loading papers…</p>}
-          {feed && papers.length === 0 && (
+          {feed && (!archive || catalogs[archive]) && papers.length === 0 && (
             <div className="empty">
               {items.length ? <>No matching papers. <button className="text-button" onClick={clearFilters}>Clear filters</button></> : 'No papers in the feed yet.'}
             </div>
           )}
           <ul className="paper-list">
-            {papers.map(paper => {
+            {papers.slice(0, archive ? limit : papers.length).map(row => {
+              const paper = current.get(row.id) ?? pool?.papers[row.id] ?? row
+              if (dismissed.has(paper.id)) {
+                return <li className="empty" key={paper.id}>Hidden · {paper.title} <button className="text-button"
+                  onClick={() => setNegative(old => old.filter(p => p.id !== paper.id))}>Undo</button></li>
+              }
               const isSaved = savedIds.has(paper.id)
+              const creditedAuthors = paper.authors.slice(0, 3).flatMap((author, index) => {
+                const organizations = paper.authorAffiliations?.[index]
+                return organizations?.length ? [{ author, index, organizations }] : []
+              })
               return (
                 <li key={paper.id} className="paper">
                   <div className="paper-top">
                     <div className="metadata">
-                      <span className="source">arXiv</span>
+                      {!archive && <span className="source">{labels[paper.bucket ?? 'arxiv']}</span>}
+                      {paper.venues?.map(v => <a key={v.url} href={v.url}>{v.name} {v.year} · {v.track} {v.presentation}</a>)}
                       {paper.publishedAt && (
                         <time dateTime={paper.publishedAt}>
                           {new Date(paper.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
@@ -283,8 +405,28 @@ function App() {
                       <span className="bookmark-icon" aria-hidden="true" />
                     </button>
                   </div>
+                  {!archive && paper.reason && (
+                    <p className="authors">
+                      {paper.reason}
+                      {paper.evidence?.filter(e => e.seedTitle && e.seedUrl && paper.reason?.endsWith(e.seedTitle))
+                        .slice(0, 1).map(e => <a key={e.seedUrl} href={e.seedUrl}> ↗</a>)}
+                    </p>
+                  )}
                   <h3><a href={paper.url}>{paper.title}</a></h3>
-                  <p className="authors">{paper.authors.join(', ')}</p>
+                  <p className="authors">{paper.authors.slice(0, 5).join(', ')}</p>
+                  {creditedAuthors.length > 0 && (
+                    <div className="affiliations">
+                      <p className="affiliation-label">Author affiliations</p>
+                      <dl>
+                        {creditedAuthors.map(({ author, index, organizations }) => (
+                          <div className="affiliation" key={index}>
+                            <dt>{author}</dt>
+                            <dd>{organizations.join(' · ')}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  )}
                   {!!paper.tags?.length && <ul className="tags">{paper.tags.map(tag => <li key={tag}>{tag}</li>)}</ul>}
                   <div className="paper-actions">
                     {paper.summary && (
@@ -294,12 +436,16 @@ function App() {
                       </details>
                     )}
                     {paper.pdfUrl && <a className="pdf-link" href={paper.pdfUrl}>PDF <span aria-hidden="true">↗</span></a>}
+                    <button className="text-button" onClick={() => setNegative(old => [...old, paper])}>
+                      Less like this
+                    </button>
                     {finishedButton(paper)}
                   </div>
                 </li>
               )
             })}
           </ul>
+          {archive && papers.length > limit && <button className="theme-button" onClick={() => setLimit(limit + 30)}>Show more</button>}
         </section>
       </main>
     </>
