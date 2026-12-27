@@ -1,0 +1,14 @@
+[
+  {"id":"1706.03762","title":"Attention Is All You Need","area":"Architectures"},
+  {"id":"2312.00752","title":"Mamba: Linear-Time Sequence Modeling with Selective State Spaces","area":"Architectures"},
+  {"id":"2205.14135","title":"FlashAttention: Fast and Memory-Efficient Exact Attention with IO-Awareness","area":"Architectures"},
+  {"id":"2305.18290","title":"Direct Preference Optimization: Your Language Model is Secretly a Reward Model","area":"Post-training"},
+  {"id":"2402.03300","title":"DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models","area":"Post-training"},
+  {"id":"2501.12948","title":"DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning","area":"Post-training"},
+  {"id":"2203.02155","title":"Training language models to follow instructions with human feedback","area":"Personalization"},
+  {"id":"2304.11406","title":"LaMP: When Large Language Models Meet Personalization","area":"Personalization"},
+  {"id":"2304.03442","title":"Generative Agents: Interactive Simulacra of Human Behavior","area":"Multi-agent learning"},
+  {"id":"1706.02275","title":"Multi-Agent Actor-Critic for Mixed Cooperative-Competitive Environments","area":"Multi-agent learning"},
+  {"id":"2303.04137","title":"Diffusion Policy: Visuomotor Policy Learning via Action Diffusion","area":"Robotics"},
+  {"id":"2304.13705","title":"Learning Fine-Grained Bimanual Manipulation with Low-Cost Hardware","area":"Robotics"}
+]

@@ -1,0 +1,230 @@
+"""Build a twice-weekly static edition with independently recoverable sources."""
+import argparse
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from shutil import copytree
+
+import httpx
+
+from pipeline.affiliations import enrich_affiliations
+from pipeline.citations import enrich_citations
+from pipeline.config import HISTORY_DAYS, SCHEDULE, SETTINGS, VENUES
+from pipeline.embeddings import enrich_embeddings
+from pipeline.merge import merge_candidates
+from pipeline.models import Result
+from pipeline.evaluate import compare
+from pipeline.select import build_pool, score_seeds, select_edition
+from pipeline.sources import arxiv, conferences, semantic_scholar
+from pipeline.sources.common import Client, read, save
+
+
+def edition_time(now, override=None):
+    day = date.fromisoformat(override) if override else now.date()
+    scheduled = datetime(day.year, day.month, day.day, 14, 17, tzinfo=timezone.utc)
+    if not override:
+        while scheduled > now or scheduled.weekday() not in SCHEDULE:
+            scheduled -= timedelta(days=1)
+    return scheduled
+
+
+def collect(client, now, cache, state, baseline=False):
+    sources = {
+        "arxiv": lambda: arxiv.retrieve(client, now, state.get("checkpoints", {})),
+        "scholar": lambda: semantic_scholar.retrieve(client, now, cache, baseline),
+        "conference": lambda: conferences.retrieve(client, now, cache),
+    }
+    records = []
+    seen = state.setdefault("firstSeen", {})
+    statuses = {}
+    seeds = []
+    for name, fetch in sources.items():
+        try:
+            result = fetch()
+        except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as error:
+            print(f"{name}: invalid source response ({error})")
+            result = Result(errors=[str(error)])
+        rows = result.papers
+        for paper in rows:
+            if name != "conference":
+                key = name + ":" + paper["id"]
+                first = seen.setdefault(key, now.date().isoformat())
+                for evidence in paper["evidence"]:
+                    evidence["firstSeen"] = first
+        status = result.status
+        cached = 0
+        if name == "arxiv" and result.checkpoint:
+            state["checkpoints"] = result.checkpoint
+        if name == "scholar":
+            seeds = result.checkpoint.get("seeds", [])
+            state["samples"] = result.checkpoint.get("samples", [])
+        if name != "conference":
+            path = cache / f"{name}-pool.json"
+            previous = read(path, state.get("reserve", {}).get(name, []))
+            ids = {p["id"] for p in rows}
+            cutoff = (now - timedelta(days=30 if name == "arxiv" else 7)).date().isoformat()
+            for old in previous:
+                if old["id"] not in ids and old["evidence"][0]["firstSeen"] >= cutoff:
+                    old.pop("signals", None)
+                    old.pop("curated", None)
+                    rows.append(old)
+                    cached += 1
+            if rows:
+                save(path, rows)
+            if cached and cached == len(rows):
+                status = "cached"
+        elif not rows:
+            rows = state.get("reserve", {}).get("conference", [])
+            if rows:
+                status = "cached"
+                cached = len(rows)
+        if result.errors:
+            print(f"{name}: {len(result.errors)} warnings, first: {result.errors[0]}")
+        print(f"{name}: {len(rows) - cached} fetched, {cached} cached, {status}")
+        statuses[name] = status
+        records.extend(rows)
+    oldest = (now - timedelta(days=HISTORY_DAYS)).date().isoformat()
+    state["firstSeen"] = {key: day for key, day in seen.items() if day >= oldest}
+    return records, statuses, seeds
+
+
+def publish(output, now, previous, state, cache, client, baseline=False):
+    edition = now.date().isoformat()
+    identities = state.setdefault("identities", {})
+    old_items = previous.get("items", [])
+    if old_items and "editionId" not in previous:
+        legacy = [{**p, "externalIds": {"arxiv": p["id"]}} for p in old_items]
+        merge_candidates(legacy, identities)
+        state["history"] = {previous["generatedAt"][:10]: [p["id"] for p in legacy]}
+    cutoff = (now - timedelta(days=HISTORY_DAYS)).date().isoformat()
+    history = {day: ids for day, ids in state.get("history", {}).items() if cutoff <= day < edition}
+    records, statuses, seeds = collect(client, now, cache, state, baseline)
+    merge_candidates(seeds, identities)
+    merged = merge_candidates(records, identities)
+    # A graph response directly verifies the seed-to-candidate relationship.
+    seed_ids = {s["externalIds"]["s2"]: s["externalIds"].get("arxiv", s["id"]) for s in seeds}
+    for paper in merged.values():
+        for evidence in paper["evidence"]:
+            if evidence["method"] in ("reference", "followup"):
+                evidence["seedPaperId"] = seed_ids.get(evidence["seedIds"][0], "s2:" + evidence["seedIds"][0])
+    aliases = identities["aliases"]
+    excluded = {aliases.get(i, i) for ids in history.values() for i in ids}
+    excluded.update(aliases.get(s["id"], s["id"]) for s in seeds)
+    pool = build_pool(merged, excluded, now)
+    candidates = list(pool["papers"].values())
+    if not candidates:
+        raise RuntimeError("No eligible papers. Keeping the previous deployment.")
+
+    vector_cache = cache / "vectors.json"
+    conferences.add_abstracts(client, candidates, cache)
+    enrich_embeddings(candidates + seeds, old_items + read(vector_cache, []))
+    save(vector_cache, [{k: p[k] for k in ("id", "title", "summary", "embedding", "embeddingModel")}
+                        for p in candidates + seeds if p.get("embedding")])
+    score_seeds(pool, seeds)
+    items = select_edition(pool)
+    if not baseline:
+        enrich_affiliations(items, old_items)
+        enrich_citations(candidates, old_items, client)
+    for candidate in candidates:
+        if "references" in candidate:
+            candidate["references"] = sorted({aliases.get(i, i) for i in candidate["references"]})
+    for item in items:
+        original = pool["papers"][item["id"]]
+        for field in ("references", "referencesCheckedAt"):
+            if field in original:
+                item[field] = original[field]
+        for field in ("authorAffiliations", "affiliationsAttemptedAt"):
+            if field in item:
+                pool["papers"][item["id"]][field] = item[field]
+
+    counts = Counter(p["bucket"] for p in items)
+    if len({p["id"] for p in items}) != len(items) or any(v > SETTINGS["quota"] for v in counts.values()):
+        raise ValueError("Invalid edition allocation")
+    history[edition] = [p["id"] for p in items]
+    state["history"] = history
+    trials = state.setdefault("comparisonEditions", [])
+    if not baseline and statuses["scholar"] == "ok" and previous and edition not in trials and len(trials) < 4:
+        trials.append(edition)
+    state["editionId"] = edition
+    state["reserve"] = {
+        name: [{**pool["papers"][key], "evidence": [
+            e for e in pool["papers"][key]["evidence"] if e["source"] == name
+        ]} for key in pool["lists"][name] if key not in history[edition]]
+        for name in ("arxiv", "scholar", "conference")
+    }
+    feed = {
+        "schemaVersion": 2, "editionId": edition, "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "items": items, "sourceStatus": statuses, "archives": {},
+        "aliases": {key: value for key, value in aliases.items() if key != value},
+        "counts": {name: counts[name] for name in SETTINGS["weights"]},
+        "candidateUrl": f"candidates-{edition}.json",
+    }
+    print(f"{len(merged)} unique papers, {len(candidates)} shortlisted, "
+          f"{sum(bool(p.get('embedding')) for p in candidates)} embedded")
+    for source, ids in pool["lists"].items():
+        print(f"{source}: {len(ids)} eligible, {counts[source]}/{SETTINGS['quota']} selected")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as directory:
+        stage = Path(directory)
+        for venue in VENUES:
+            archive = [{k: paper[k] for k in ("id", "title", "authors", "url", "pdfUrl", "venues", "tags", "publishedAt")
+                        if k in paper} for paper in merged.values()
+                       if any(v["name"] == venue for v in paper["venues"])]
+            if archive and statuses["conference"] != "cached":
+                filename = f"archive-{venue}.json"
+                feed["archives"][venue] = filename
+                save(stage / filename, archive)
+        save(stage / feed["candidateUrl"], pool)
+        save(stage / "state.json", state)
+        save(stage / output.name, feed)
+        for path in stage.iterdir():
+            if path.name != output.name:
+                path.replace(output.parent / path.name)
+        (stage / output.name).replace(output)
+    return feed
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, default=Path("web/public/data/feed.json"))
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--bootstrap", action="store_true")
+    mode.add_argument("--previous", type=Path)
+    parser.add_argument("--edition")
+    parser.add_argument("--cache", type=Path, default=Path(".local/retrieval"))
+    parser.add_argument("--baseline", action="store_true", help="Run a fixed-seed comparison outside the site")
+    args = parser.parse_args()
+    now = edition_time(datetime.now(timezone.utc), args.edition)
+    previous = {}
+    state = {}
+    if not args.bootstrap:
+        path = args.previous or args.out
+        previous = json.loads(path.read_text())
+        if previous.get("schemaVersion") == 2:
+            state = json.loads(path.with_name("state.json").read_text())
+            if state["editionId"] != previous["editionId"]:
+                raise ValueError("Mismatched previous edition and state")
+    published_path = args.out
+    if args.baseline:
+        state.get("reserve", {}).pop("scholar", None)
+        if args.bootstrap:
+            raise ValueError("Use the same previous feed for the baseline and dropout")
+        args.out = Path(".local/baseline") / now.date().isoformat() / "feed.json"
+        # Share the same conference catalogs and public graph cache. Isolate
+        # the baseline candidate pool and vector writes from the primary run.
+        baseline_cache = args.cache.parent / "fixed-seed-cache"
+        if args.cache.exists():
+            copytree(args.cache, baseline_cache, dirs_exist_ok=True,
+                     ignore=lambda path, names: {"scholar-pool.json"})
+        args.cache = baseline_cache
+    with httpx.Client(timeout=30, follow_redirects=True) as http:
+        publish(args.out, now, previous, state, args.cache, Client(http), args.baseline)
+    if args.baseline:
+        compare(published_path, args.out, Path(".local/comparison.json"))
+
+
+if __name__ == "__main__":
+    main()
