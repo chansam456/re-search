@@ -1,0 +1,175 @@
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+
+import httpx
+import pytest
+
+from pipeline import __main__ as refresh
+from pipeline.config import CATEGORIES
+from pipeline.merge import merge_candidates
+from pipeline.sources import arxiv, conferences, cvpr, openreview, pmlr, semantic_scholar
+from pipeline.sources.common import read
+
+NOW = datetime(2026, 12, 24, 14, 17, tzinfo=timezone.utc)
+
+
+def test_schedule_and_dropout():
+    assert refresh.edition_time(NOW + timedelta(days=1)) == NOW
+    assert refresh.edition_time(NOW - timedelta(minutes=1)) == NOW - timedelta(days=3)
+    sample = semantic_scholar.dropout_samples
+    ids = list(range(16))
+    calls = sample(ids, "a")
+    assert calls == sample(ids[::-1] + ids, "a") != sample(ids, "b")
+    assert len(calls) == 3
+    assert all(len(set(row)) == len(row) == 8 for row in calls)
+    assert all(len(row) in (7, 8) for row in sample(ids[:-1], "a"))
+    assert sample([], "a") == [] and sample([1], "a") == [[1]]
+
+
+def test_duplicate_identity_and_provenance():
+    def row(identifier, ids, author="A"):
+        return dict(id=identifier, externalIds=ids, authors=[author], title="One Paper",
+                    evidence=[{"method": identifier}])
+    state = {}
+    merged = merge_candidates([
+        row("123", {"arxiv": "123v2"}),
+        row("s2:abc", {"s2": "abc", "doi": "https://doi.org/X"}),
+        row("conference", {"doi": "x"}),
+        row("unrelated", {}, "B"),
+    ], state)
+    assert set(merged) == {"123", "unrelated"}
+    assert len(merged["123"]["evidence"]) == 3
+    assert list(merge_candidates([row("s2:abc", {"s2": "abc"})], state)) == ["123"]
+
+
+class FixtureClient:
+    def __init__(self):
+        self.now = NOW
+        self.samples = []
+
+    def request(self, url, **kwargs):
+        params = kwargs.get("params", {})
+        if "export.arxiv" in url:
+            category = params["search_query"][4:]
+            if category == "cs.MA":
+                raise httpx.ReadTimeout("offline")
+            entries = "".join(f"""
+                <entry><id>https://arxiv.org/abs/2612.{i:05}v1</id>
+                <title>Robot manipulation {i}</title><summary>Robot manipulation</summary>
+                <published>{(self.now - timedelta(hours=3)).isoformat()}</published>
+                <author><name>Jane Doe</name></author><category term="{category}"/></entry>"""
+                for i in range(60))
+            return httpx.Response(200, text=f'<feed xmlns="http://www.w3.org/2005/Atom">{entries}</feed>')
+        if "openreview" in url:
+            venue = params["content.venueid"]
+            notes = []
+            for i in range(101):
+                fields = dict(title=f"{venue} study {i}", authors=["Jane"], abstract="GRPO",
+                              venueid=venue, venue="Poster" if i else "Withdrawn")
+                notes.append({"id": venue + str(i), "content": {k: {"value": v} for k, v in fields.items()}})
+            return httpx.Response(200, json={"notes": notes, "count": len(notes)})
+        if "thecvf" in url:
+            return httpx.Response(200, text="".join(
+                f'<dt class="ptitle"><a href="/content/CVPR2026/html/{i}.html">CVPR {i}</a></dt>'
+                f'<dd>Ali, Bo</dd><dd><a href="/content/CVPR2026/papers/{i}.pdf">[pdf]</a></dd>'
+                for i in range(100)))
+        if "mlr.press" in url:
+            if url.endswith("v306/"):
+                return httpx.Response(200, text="".join(
+                    f'<p class="title">ICML {i}</p><span class="authors">Ali, Bo</span>'
+                    f'<p class="links"><a href="{i}.html">abs</a></p>' for i in range(100)))
+            return httpx.Response(200, text='<a href="/v306/">Proceedings of ICML 2026</a>')
+        if "neurips.cc" in url:
+            if "vol38" in url:
+                return httpx.Response(200, text='<li><a href="p-Abstract.html">Paper</a> Lin, Lee Main Conference Track</li>')
+            return httpx.Response(200, text='<a href="/paper/2025/vol38-main-conference">Main Conference</a>')
+        if url.endswith("/batch"):
+            seeds = read(Path("pipeline/seeds.json"), [])
+            return httpx.Response(200, json=[dict(paperId=f"seed{i}", title=s["title"],
+                externalIds={"ArXiv": s["id"]}, abstract="seed", authors=[{"name": "Ali"}])
+                for i, s in enumerate(seeds)])
+        if "recommendations" in url:
+            self.samples.append(kwargs["json"]["positivePaperIds"])
+            return httpx.Response(200, json={"recommendedPapers": [self.record(f"rec{i}") for i in range(50)]})
+        field = "citedPaper" if url.endswith("references") else "citingPaper"
+        seed = url.split("/")[-2]
+        return httpx.Response(200, json={"data": [{field: self.record("shared")}, {field: self.record(field + seed)}]})
+
+    @staticmethod
+    def record(key):
+        return {"paperId": key, "title": key, "abstract": "Learning", "authors": [{"name": "Bo"}]}
+
+
+def test_adapters():
+    client = FixtureClient()
+    result = arxiv.retrieve(client, NOW, {})
+    assert len(result.papers) == 60
+    assert set(result.checkpoint) == set(CATEGORIES) - {"cs.MA"}
+    assert cvpr.fetch(client, 2026)[0]["authors"] == ["Ali", "Bo"]
+    assert pmlr.fetch(client, 2026)[0]["url"].endswith("/v306/0.html")
+    assert conferences.neurips(client, 2025)[0]["authors"] == ["Lin", "Lee"]
+    assert len(openreview.fetch(client, 2026, "ICLR")) == 100
+
+
+def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch):
+    client = FixtureClient()
+    monkeypatch.setattr(refresh, "enrich_embeddings", lambda *args: None)
+    monkeypatch.setattr(refresh, "enrich_citations", lambda *args: None)
+    monkeypatch.setattr(refresh, "enrich_affiliations", lambda *args: None)
+    path = tmp_path / "feed.json"
+    cache = tmp_path / "cache"
+
+    def run(previous, state):
+        feed = refresh.publish(path, client.now, previous, state, cache, client)
+        assert feed["counts"] == {"arxiv": 10, "scholar": 10, "conference": 10}
+        assert len(feed["archives"]) == 4
+        assert len({p["id"] for p in feed["items"]}) == 30
+        assert all(len(ids) <= 50 for ids in read(tmp_path / feed["candidateUrl"], {})["lists"].values())
+        return feed
+
+    first = run({}, {})
+    assert len(client.samples) == 3 and all(len(s) == 6 for s in client.samples)
+    reasons = [p.get("reason", "") for p in first["items"]]
+    assert any(r.startswith("Cited by") for r in reasons)
+    assert any(r.startswith("Cites ") for r in reasons)
+    assert "Connected to 12 seed papers" in reasons
+    replay = run(first, json.loads((tmp_path / "state.json").read_text()))
+    assert first["items"] == replay["items"]
+    client.now += timedelta(days=4)
+    second = run(first, json.loads((tmp_path / "state.json").read_text()))
+    assert not {p["id"] for p in first["items"]}.intersection(p["id"] for p in second["items"])
+
+
+def test_empty_refresh_preserves_site(tmp_path, monkeypatch):
+    path = tmp_path / "feed.json"
+    path.write_text("previous")
+    monkeypatch.setattr(refresh, "collect", lambda *args: ([], {}, []))
+    with pytest.raises(RuntimeError):
+        refresh.publish(path, NOW, {}, {}, tmp_path, None)
+    assert path.read_text() == "previous"
+
+
+def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch):
+    from pipeline.evaluate import compare
+    from pipeline.models import Result
+
+    client = FixtureClient()
+    for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
+        monkeypatch.setattr(refresh, name, lambda *args: None)
+    path = tmp_path / "default/feed.json"
+    baseline = tmp_path / "fixed/feed.json"
+    refresh.publish(path, NOW, {}, {}, tmp_path / "cache", client)
+    refresh.publish(baseline, NOW, {}, {}, tmp_path / "fixed-cache", client, baseline=True)
+    assert [len(sample) for sample in client.samples] == [6, 6, 6, 12, 12, 12]
+    output = tmp_path / "review.json"
+    compare(path, baseline, output)
+    assert len(read(output, {})["fixed"]["review"]) == 10
+    for source in (arxiv, semantic_scholar, conferences):
+        monkeypatch.setattr(source, "retrieve", lambda *args: Result(errors=["offline"]))
+    previous = read(path, {})
+    state = read(path.with_name("state.json"), {})
+    feed = refresh.publish(path, NOW + timedelta(days=4), previous, state, tmp_path / "empty", client)
+    assert set(feed["sourceStatus"].values()) == {"cached"}
+    assert len(feed["items"]) == 30
+    assert not feed["archives"]
