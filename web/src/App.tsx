@@ -1,15 +1,48 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useId, useState } from 'react'
 import './App.css'
-import ReadingMap from './ReadingMap'
+import Maple from './Maple'
+import { seasons } from './lib/reading-tree/leaves.js'
+import type { Season } from './lib/reading-tree/leaves.js'
 
 import type { Paper, Feed, Bucket, Pool } from './lib/papers'
 import { buckets } from './lib/ranking'
 import { canonical, loadEdition, saveEdition, readLocal, writeLocal } from './lib/history'
 
 const finishedStorageKey = 'research:finished'
+const seasonStorageKey = 'research:v1:maple-season'
+const paperViews = ['Suggested', 'Saved', 'Read', 'Less like this'] as const
 
 const labels = { scholar: 'Semantic Scholar', conference: 'Conferences', arxiv: 'arXiv' }
 const dataRoot = import.meta.env.BASE_URL + 'data/'
+
+function PaperAuthors({ paper }: { paper: Paper }) {
+  const id = useId()
+  return (
+    <p className="authors paper-authors">
+      {paper.authors.slice(0, 5).map((author, index) => {
+        const organizations = paper.authorAffiliations?.[index]
+        const affiliationId = `${id}-${index}`
+        return (
+          <Fragment key={index}>
+            {index > 0 && ', '}
+            {organizations?.length ? (
+              <span className="author-affiliation">
+                <button type="button" aria-describedby={affiliationId}
+                  onClick={event => event.currentTarget.focus()}
+                  onKeyDown={event => { if (event.key === 'Escape') event.currentTarget.blur() }}>
+                  {author}
+                </button>
+                <span className="affiliation-tooltip" id={affiliationId} role="tooltip">
+                  {organizations.join(' · ')}
+                </span>
+              </span>
+            ) : author}
+          </Fragment>
+        )
+      })}
+    </p>
+  )
+}
 
 function App() {
   const [source, setSource] = useState<Bucket | ''>('')
@@ -43,7 +76,14 @@ function App() {
     }
   })
 
+  const [view, setView] = useState<(typeof paperViews)[number]>('Suggested')
+  const [departures, setDepartures] = useState<{ paper: Paper; index: number }[]>([])
+  const [season, setSeason] = useState<Season>(() => {
+    const stored = readLocal<Season>(seasonStorageKey, 'Fall')
+    return seasons.includes(stored) ? stored : 'Fall'
+  })
   const [query, setQuery] = useState('')
+  const [abstractPaper, setAbstractPaper] = useState<Paper | null>(null)
   const [topic, setTopic] = useState('')
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     try {
@@ -63,6 +103,8 @@ function App() {
       // The current tab can still switch themes.
     }
   }, [theme])
+
+  useEffect(() => writeLocal(seasonStorageKey, season), [season])
 
   const [sort, setSort] = useState('ranked')
 
@@ -157,6 +199,7 @@ function App() {
   }, [finished])
 
   function toggleFinished(paper: Paper) {
+    if (view === 'Read' && Object.hasOwn(finished, paper.id)) retainPaper(paper)
     setFinished(previous => {
       if (!Object.hasOwn(previous, paper.id)) {
         return { ...previous, [paper.id]: paper }
@@ -168,19 +211,11 @@ function App() {
     })
   }
 
-  function finishedButton(paper: Paper) {
-    const label = Object.hasOwn(finished, paper.id) ? 'Mark as unread' : 'Mark as finished'
-
-    return (
-      <button className="text-button" type="button" aria-label={`${label}: ${paper.title}`}
-        onClick={() => toggleFinished(paper)}>
-        {label}
-      </button>
-    )
-  }
-
   // Toggling save property
   function toggleSave(paper: Paper) {
+    if ((view === 'Suggested' && !savedIds.has(paper.id)) || (view === 'Saved' && savedIds.has(paper.id))) {
+      retainPaper(paper)
+    }
     setSaved(previous => {
       const isSaved = previous.some(item => item.id === paper.id)
 
@@ -206,21 +241,73 @@ function App() {
   const bookmarked = saved.map(paper => current.get(paper.id) ?? paper)
   const finishedPapers = Object.values(finished).map(paper => current.get(paper.id) ?? paper)
   const savedIds = new Set(saved.map(paper => paper.id))
+  function paperActions(paper: Paper) {
+    const isSaved = savedIds.has(paper.id)
+    const isRead = Object.hasOwn(finished, paper.id)
+    return (
+      <div className="paper-actions">
+        <button className="paper-control" type="button" aria-pressed={isSaved}
+          aria-label={`${isSaved ? 'Remove bookmark' : 'Save'}: ${paper.title}`}
+          onClick={() => toggleSave(paper)}>
+          {isSaved ? '★ Saved' : '☆ Save'}
+        </button>
+        <button className="paper-control" type="button" aria-pressed={isRead}
+          aria-label={`${isRead ? 'Mark unread' : 'Mark read'}: ${paper.title}`}
+          onClick={() => toggleFinished(paper)}>
+          {isRead ? '✓ Read' : 'Mark read'}
+        </button>
+        {paper.summary && (
+          <button className="paper-control" type="button" aria-haspopup="dialog"
+            onClick={() => setAbstractPaper(paper)}>Abstract</button>
+        )}
+        <a href={paper.url} target="_blank" rel="noreferrer">Source <span aria-hidden="true">↗</span></a>
+        {paper.pdfUrl && (
+          <a href={paper.pdfUrl} target="_blank" rel="noreferrer">PDF <span aria-hidden="true">↗</span></a>
+        )}
+        {dismissed.has(paper.id) ? (
+          <button className="text-button" type="button" aria-label={`Undo Less like this for ${paper.title}`}
+            onClick={() => restoreSuggestion(paper.id)}>Undo</button>
+        ) : (
+          <button className="text-button" type="button"
+            onClick={() => hideSuggestion(paper)}>
+            Less like this
+          </button>
+        )}
+      </div>
+    )
+  }
   const topics = [...new Set(items.flatMap(paper => paper.tags ?? []))].sort()
   const activeTopic = topics.includes(topic) ? topic : ''
   const search = query.trim().toLowerCase()
+  const matchesSearch = (paper: Paper) => [paper.title, paper.summary, ...paper.authors].some(
+    field => field?.toLowerCase().includes(search),
+  )
+  const visibleSaved = bookmarked.filter(matchesSearch)
+  const visibleRead = finishedPapers.toReversed().filter(matchesSearch)
+  const visibleHidden = negative.toReversed().map(paper => current.get(paper.id) ?? paper).filter(matchesSearch)
+  const viewCounts = { Saved: saved.length, Read: finishedPapers.length, 'Less like this': negative.length }
 
-  const papers = items.filter(paper => {
+  function hideSuggestion(paper: Paper) {
+    if (view === 'Suggested') retainPaper(paper)
+    setNegative(old => old.some(item => item.id === paper.id) ? old : [...old, paper])
+  }
+
+  function restoreSuggestion(id: string) {
+    const paper = negative.find(item => item.id === id)
+    if (view === 'Less like this' && paper) retainPaper(paper)
+    setNegative(previous => previous.filter(item => item.id !== id))
+  }
+
+  const matchesSuggestion = (paper: Paper) => {
     if (!archive && source && (paper.bucket ?? 'arxiv') !== source) return false
     if ((presentation || year || track) && !paper.venues?.some(v =>
       (!presentation || v.presentation === presentation) &&
       (!year || String(v.year) === year) && (!track || v.track === track)
     )) return false
     if (activeTopic && !paper.tags?.includes(activeTopic)) return false
-    return [paper.title, paper.summary, ...paper.authors].some(
-      field => field?.toLowerCase().includes(search),
-    )
-  })
+    return matchesSearch(paper)
+  }
+  const papers = items.filter(paper => !dismissed.has(paper.id) && !savedIds.has(paper.id) && matchesSuggestion(paper))
 
   if (sort !== 'ranked' || !feed?.editionId) papers.sort((a, b) => {
     if (sort === 'ranked') {
@@ -231,6 +318,72 @@ function App() {
     const bTime = b.publishedAt ? Date.parse(b.publishedAt) : 0
     return bTime - aTime || a.id.localeCompare(b.id)
   })
+
+  const activePapers = {
+    Suggested: papers.map(row => current.get(row.id) ?? pool?.papers[row.id] ?? row),
+    Saved: visibleSaved,
+    Read: visibleRead,
+    'Less like this': visibleHidden,
+  }[view]
+  const activeIds = new Set(activePapers.map(paper => paper.id))
+  // Membership updates immediately. Only the originating tab retains a visual copy.
+  const displayedPapers = [...activePapers]
+  for (const { paper, index } of departures.toSorted((a, b) => a.index - b.index)) {
+    const matches = view === 'Suggested' ? matchesSuggestion(paper) : matchesSearch(paper)
+    if (!activeIds.has(paper.id) && matches) displayedPapers.splice(index, 0, paper)
+  }
+
+  function retainPaper(paper: Paper) {
+    const index = displayedPapers.findIndex(row => row.id === paper.id)
+    if (index !== -1) {
+      setDepartures(previous => [...previous.filter(row => row.paper.id !== paper.id), { paper, index }])
+    }
+  }
+
+  function selectView(next: typeof view) {
+    if (next === view) return
+    setDepartures([])
+    setView(next)
+  }
+
+  function renderPapers(rows: Paper[]) {
+    return (
+      <ul className="paper-list">
+        {rows.map(paper => (
+          <li key={paper.id} className="paper" data-departing={!activeIds.has(paper.id) || undefined}>
+            {(paper.publishedAt || paper.tags?.length || paper.venues?.length || (paper.bucket && paper.bucket !== 'arxiv')) && (
+              <div className="metadata">
+                {!!paper.tags?.length && (
+                  <ul className="tags" aria-label="Research topics">
+                    {paper.tags.map(tag => <li key={tag}>{tag}</li>)}
+                  </ul>
+                )}
+                {paper.publishedAt && (
+                  <time dateTime={paper.publishedAt}>
+                    {new Date(paper.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
+                  </time>
+                )}
+                {paper.bucket && paper.bucket !== 'arxiv' && (
+                  <span className="source">{labels[paper.bucket]}</span>
+                )}
+                {paper.venues?.map(v => <a key={v.url} href={v.url}>{v.name} {v.year} · {v.track} {v.presentation}</a>)}
+              </div>
+            )}
+            {view === 'Suggested' && !archive && paper.reason && (
+              <p className="authors">
+                {paper.reason}
+                {paper.evidence?.filter(e => e.seedTitle && e.seedUrl && paper.reason?.endsWith(e.seedTitle))
+                  .slice(0, 1).map(e => <a key={e.seedUrl} href={e.seedUrl}> ↗</a>)}
+              </p>
+            )}
+            <h3><a href={paper.url}>{paper.title}</a></h3>
+            <PaperAuthors paper={paper} />
+            {paperActions(paper)}
+          </li>
+        ))}
+      </ul>
+    )
+  }
 
   function clearFilters() {
     setQuery('')
@@ -246,11 +399,17 @@ function App() {
       <main>
         <header className="masthead">
           {feed && <span className="refresh-time">Updated {new Date(feed.generatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>}
+          <div className="maple-seasons" role="group" aria-label="Maple season">
+            {seasons.map(option => (
+              <button key={option} type="button" aria-pressed={option === season}
+                onClick={() => setSeason(option)}>{option}</button>
+            ))}
+          </div>
           <button className="theme-button" type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
         </header>
-        <ReadingMap papers={finished} />
+        <Maple papers={finished} season={season} dark={theme === 'dark'} />
         <div className="intro">
           <h1>Your research feed</h1>
           <div className="search">
@@ -260,61 +419,59 @@ function App() {
           </div>
         </div>
 
-        <section className="saved-section" aria-labelledby="saved-heading">
-          <div className="section-heading">
-            <h2 id="saved-heading">Saved papers</h2>
-            <span className="count">{saved.length}</span>
-          </div>
-          {bookmarked.length === 0 ? (
-            <p className="empty">Bookmark papers to keep them here for later.</p>
-          ) : (
-            <ul className="saved-list">
-              {bookmarked.map(paper => (
-                <li key={paper.id} className="saved-card">
-                  <div>
-                    <a className="saved-title" href={paper.url}>{paper.title}</a>
-                    <p className="authors">{paper.authors.slice(0, 5).join(', ')}</p>
-                    {finishedButton(paper)}
-                  </div>
-                  <button className="icon-button is-saved" type="button" aria-label={`Remove bookmark for ${paper.title}`}
-                    title="Remove bookmark" onClick={() => toggleSave(paper)}>
-                    <span className="bookmark-icon" aria-hidden="true" />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section className="saved-section" aria-labelledby="finished-heading">
-          <div className="section-heading">
-            <h2 id="finished-heading">Finished papers</h2>
-            <span className="count">{finishedPapers.length}</span>
-          </div>
-          {finishedPapers.length === 0 ? (
-            <p className="empty">Papers you mark as finished will appear here.</p>
-          ) : (
-            <ul className="saved-list">
-              {finishedPapers.map(paper => (
-                <li key={paper.id} className="saved-card">
-                  <div>
-                    <a className="saved-title" href={paper.url}>{paper.title}</a>
-                    <p className="authors">{paper.authors.slice(0, 5).join(', ')}</p>
-                    {finishedButton(paper)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
-        <section aria-labelledby="new-heading">
-          <div className="feed-heading">
-            <div className="section-heading">
-              <h2 id="new-heading">{archive ? archive + ' archive' : 'New papers'}</h2>
-              {feed && <span className="count">{papers.length}</span>}
+        <div className="paper-toolbar">
+          <nav className="paper-views" aria-label="Paper lists">
+            {paperViews.map(option => (
+              <button key={option} type="button" aria-pressed={option === view}
+                onClick={() => selectView(option)}>
+                {option}
+                {option !== 'Suggested' && (
+                  <span className="count">{viewCounts[option]}</span>
+                )}
+              </button>
+            ))}
+          </nav>
+          {view === 'Suggested' && (
+            <div className="filters" aria-label="Suggested paper filters">
+              <select aria-label="Filter by topic" value={activeTopic} onChange={event => setTopic(event.target.value)}>
+                <option value="">All topics</option>
+                {topics.map(name => <option key={name}>{name}</option>)}
+              </select>
+              <select aria-label="Sort papers" value={sort} onChange={event => setSort(event.target.value)}>
+                <option value="ranked">{archive ? 'Catalog order' : 'Ranked'}</option>
+                <option value="newest">Newest</option>
+              </select>
             </div>
-            <div className="filters">
+          )}
+        </div>
+
+        {view === 'Saved' && <section className="saved-section" aria-label="Saved papers">
+          {displayedPapers.length === 0 ? (
+            <p className="empty">{search ? 'No matching saved papers.' : 'Bookmark papers to keep them here for later.'}</p>
+          ) : (
+            renderPapers(displayedPapers)
+          )}
+        </section>}
+
+        {view === 'Read' && <section className="saved-section" aria-label="Finished papers">
+          {displayedPapers.length === 0 ? (
+            <p className="empty">{search ? 'No matching finished papers.' : 'Papers you mark as finished will appear here.'}</p>
+          ) : (
+            renderPapers(displayedPapers)
+          )}
+        </section>}
+
+        {view === 'Less like this' && <section className="saved-section" aria-label="Less like this">
+          {displayedPapers.length === 0 ? (
+            <p className="empty">{search ? 'No matching hidden papers.' : 'Papers marked Less like this will appear here.'}</p>
+          ) : (
+            renderPapers(displayedPapers)
+          )}
+        </section>}
+
+        {view === 'Suggested' && <section aria-label={archive ? archive + ' archive' : 'Suggested papers'}>
+          {(feed?.archives || years.length > 1 || tracks.length > 1 || formats.length > 0) && (
+            <div className="filters archive-filters">
               {feed?.archives && (
                 <select aria-label="Browse conference archive" value={archive} onChange={event => void openArchive(event.target.value)}>
                   <option value="">This edition</option>
@@ -339,16 +496,8 @@ function App() {
                   {formats.map(name => <option key={name}>{name}</option>)}
                 </select>
               )}
-              <select aria-label="Filter by topic" value={activeTopic} onChange={event => setTopic(event.target.value)}>
-                <option value="">All topics</option>
-                {topics.map(name => <option key={name}>{name}</option>)}
-              </select>
-              <select aria-label="Sort papers" value={sort} onChange={event => setSort(event.target.value)}>
-                <option value="ranked">{archive ? 'Catalog order' : 'Ranked'}</option>
-                <option value="newest">Newest</option>
-              </select>
             </div>
-          </div>
+          )}
 
           {!archive && feed?.editionId && (
             <div className="sources">
@@ -369,85 +518,26 @@ function App() {
           {archive && !catalogs[archive] && <p role="status">{archiveError === archive ? 'Archive unavailable' : 'Loading archive…'}</p>}
           {error && <p className="empty" role="alert">{error}</p>}
           {!feed && !error && <p className="empty" role="status">Loading papers…</p>}
-          {feed && (!archive || catalogs[archive]) && papers.length === 0 && (
+          {feed && (!archive || catalogs[archive]) && displayedPapers.length === 0 && (
             <div className="empty">
-              {items.length ? <>No matching papers. <button className="text-button" onClick={clearFilters}>Clear filters</button></> : 'No papers in the feed yet.'}
+              {items.length > 0 && items.every(paper => dismissed.has(paper.id) || savedIds.has(paper.id))
+                ? 'All papers in this view are saved or hidden.'
+                : items.length ? <>No matching papers. <button className="text-button" onClick={clearFilters}>Clear filters</button></> : 'No papers in the feed yet.'}
             </div>
           )}
-          <ul className="paper-list">
-            {papers.slice(0, archive ? limit : papers.length).map(row => {
-              const paper = current.get(row.id) ?? pool?.papers[row.id] ?? row
-              if (dismissed.has(paper.id)) {
-                return <li className="empty" key={paper.id}>Hidden · {paper.title} <button className="text-button"
-                  onClick={() => setNegative(old => old.filter(p => p.id !== paper.id))}>Undo</button></li>
-              }
-              const isSaved = savedIds.has(paper.id)
-              const creditedAuthors = paper.authors.slice(0, 3).flatMap((author, index) => {
-                const organizations = paper.authorAffiliations?.[index]
-                return organizations?.length ? [{ author, index, organizations }] : []
-              })
-              return (
-                <li key={paper.id} className="paper">
-                  <div className="paper-top">
-                    <div className="metadata">
-                      {!archive && <span className="source">{labels[paper.bucket ?? 'arxiv']}</span>}
-                      {paper.venues?.map(v => <a key={v.url} href={v.url}>{v.name} {v.year} · {v.track} {v.presentation}</a>)}
-                      {paper.publishedAt && (
-                        <time dateTime={paper.publishedAt}>
-                          {new Date(paper.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
-                        </time>
-                      )}
-                      {paper.categories?.length ? <span>{paper.categories.join(' / ')}</span> : null}
-                    </div>
-                    <button type="button" className={`icon-button${isSaved ? ' is-saved' : ''}`}
-                      aria-label={`Bookmark ${paper.title}`} aria-pressed={isSaved}
-                      title={isSaved ? 'Remove bookmark' : 'Bookmark paper'} onClick={() => toggleSave(paper)}>
-                      <span className="bookmark-icon" aria-hidden="true" />
-                    </button>
-                  </div>
-                  {!archive && paper.reason && (
-                    <p className="authors">
-                      {paper.reason}
-                      {paper.evidence?.filter(e => e.seedTitle && e.seedUrl && paper.reason?.endsWith(e.seedTitle))
-                        .slice(0, 1).map(e => <a key={e.seedUrl} href={e.seedUrl}> ↗</a>)}
-                    </p>
-                  )}
-                  <h3><a href={paper.url}>{paper.title}</a></h3>
-                  <p className="authors">{paper.authors.slice(0, 5).join(', ')}</p>
-                  {creditedAuthors.length > 0 && (
-                    <div className="affiliations">
-                      <p className="affiliation-label">Author affiliations</p>
-                      <dl>
-                        {creditedAuthors.map(({ author, index, organizations }) => (
-                          <div className="affiliation" key={index}>
-                            <dt>{author}</dt>
-                            <dd>{organizations.join(' · ')}</dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </div>
-                  )}
-                  {!!paper.tags?.length && <ul className="tags">{paper.tags.map(tag => <li key={tag}>{tag}</li>)}</ul>}
-                  <div className="paper-actions">
-                    {paper.summary && (
-                      <details>
-                        <summary>Abstract</summary>
-                        <p>{paper.summary}</p>
-                      </details>
-                    )}
-                    {paper.pdfUrl && <a className="pdf-link" href={paper.pdfUrl}>PDF <span aria-hidden="true">↗</span></a>}
-                    <button className="text-button" onClick={() => setNegative(old => [...old, paper])}>
-                      Less like this
-                    </button>
-                    {finishedButton(paper)}
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
-          {archive && papers.length > limit && <button className="theme-button" onClick={() => setLimit(limit + 30)}>Show more</button>}
-        </section>
+          {renderPapers(archive ? displayedPapers.slice(0, limit) : displayedPapers)}
+          {archive && displayedPapers.length > limit && <button className="theme-button" onClick={() => setLimit(limit + 30)}>Show more</button>}
+        </section>}
       </main>
+      {abstractPaper && (
+        <dialog className="abstract-dialog" aria-labelledby="abstract-title"
+          ref={element => { if (element && !element.open) element.showModal() }}
+          onClose={() => setAbstractPaper(null)}>
+          <form method="dialog"><button className="theme-button">Close</button></form>
+          <h2 id="abstract-title">{abstractPaper.title}</h2>
+          <p>{abstractPaper.summary}</p>
+        </dialog>
+      )}
     </>
   )
 }
