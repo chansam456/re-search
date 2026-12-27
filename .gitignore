@@ -4,6 +4,9 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 
+# TokenSave local index
+.tokensave/
+
 # Frontend dependencies and build output
 /web/node_modules/
 /web/dist/
@@ -28,5 +31,6 @@ __pycache__/
 /web/public/data/archive-*.json
 /web/public/data/state.json
 
-/tests/
-*/tests/*
+# Local UI prototypes and smoke-test fixtures
+/tests/ui/
+/web/tests/ui/
