@@ -22,3 +22,11 @@ __pycache__/
 
 # Planning files
 *.md
+!AGENTS.md
+
+/web/public/data/candidates-*.json
+/web/public/data/archive-*.json
+/web/public/data/state.json
+
+/tests/
+*/tests/*

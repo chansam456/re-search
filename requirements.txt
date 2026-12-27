@@ -1,3 +1,6 @@
 httpx
 feedparser
+pypdf>=6,<7
 pytest
+torch>=2.6,<3
+adapters>=1.2,<2

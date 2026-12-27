@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "owner": "pstack-for-codex/setup-pstack",
+  "scope": "project",
+  "created_at": "2026-12-27T06:47:22.615Z",
+  "files": [
+    {
+      "path": ".codex/agents/pstack-poteto-agent.toml",
+      "sha256": "afbe8bd07dd36b89134635352f021f8a2a9c3d0062380ee87cddaae382d812dd",
+      "template": "templates/codex-agents/pstack-poteto-agent.toml",
+      "prompt": "skills/poteto-mode/references/poteto-agent-prompt.md",
+      "capability": {
+        "sandbox": "inherited-unverified-at-setup",
+        "writable_scope": "parent-request-only",
+        "connectors": "inherited-parent-authority",
+        "skills": [
+          "poteto-mode"
+        ],
+        "fallback": "generic-agent-with-portable-prompt-or-sequential-parent"
+      },
+      "model_policy": {
+        "status": "inherited",
+        "requested": null,
+        "resolved": null,
+        "toml": {}
+      }
+    },
+    {
+      "path": ".codex/agents/pstack-comment-sicko.toml",
+      "sha256": "34007e8f4f76a8beb1debfde033e521d0cf6786431582d032dcc9403c5602a0d",
+      "template": "templates/codex-agents/pstack-comment-sicko.toml",
+      "prompt": "skills/no-comments/references/comment-sicko-prompt.md",
+      "capability": {
+        "sandbox": "requested-read-only-unverified-until-runtime",
+        "writable_scope": "none",
+        "connectors": "prohibited-fail-closed-if-not-constrained",
+        "skills": [
+          "why"
+        ],
+        "fallback": "constrained-generic-agent-or-skip"
+      },
+      "model_policy": {
+        "status": "verified-explicit",
+        "requested": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "low"
+        },
+        "resolved": {
+          "model": "gpt-6-luna",
+          "reasoning_effort": "low"
+        },
+        "toml": {
+          "model": "gpt-6-luna",
+          "model_reasoning_effort": "low"
+        }
+      }
+    }
+  ]
+}
