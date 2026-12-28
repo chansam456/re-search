@@ -122,7 +122,7 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
   const { saved, finished, negative, season, theme } = snapshot ?? emptyReading
   const backupInput = useRef<HTMLInputElement>(null)
   const [importing, setImporting] = useState(false)
-  const [importStatus, setImportStatus] = useState<{ message: string; error?: boolean } | null>(null)
+  const [backupStatus, setBackupStatus] = useState<{ message: string; error?: boolean } | null>(null)
   const [sources, setSources] = useState<Bucket[]>([])
   const [year, setYear] = useState('')
   const [track, setTrack] = useState('')
@@ -186,7 +186,15 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
 
   function exportReadingBackup() {
     if (!snapshot) return
-    const backup = new Blob([serializeReadingBackup(snapshot)], { type: 'application/json' })
+    setBackupStatus(null)
+    let text: string
+    try {
+      text = serializeReadingBackup(snapshot)
+    } catch {
+      setBackupStatus({ message: 'Reading data couldn’t be exported because it failed validation.', error: true })
+      return
+    }
+    const backup = new Blob([text], { type: 'application/json' })
     const url = URL.createObjectURL(backup)
     const download = document.createElement('a')
     download.href = url
@@ -197,13 +205,13 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
 
   async function restoreReadingBackup(file: File) {
     setImporting(true)
-    setImportStatus(null)
+    setBackupStatus(null)
     try {
       const imported = await importReadingBackup(readingStore, await file.text(), () =>
         window.confirm('Replace the reading data and preferences currently stored in this extension?'))
-      if (imported) setImportStatus({ message: 'Reading data imported.' })
+      if (imported) setBackupStatus({ message: 'Reading data imported.' })
     } catch (error) {
-      setImportStatus({
+      setBackupStatus({
         message: error instanceof Error ? error.message : 'Reading data could not be imported.',
         error: true,
       })
@@ -422,7 +430,7 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
             </>
           )}
         </header>
-        {importStatus && <p role={importStatus.error ? 'alert' : 'status'}>{importStatus.message}</p>}
+        {backupStatus && <p role={backupStatus.error ? 'alert' : 'status'}>{backupStatus.message}</p>}
         {storageError && <p role="status">{storageError}</p>}
         <Maple papers={finished} season={season} dark={theme === 'dark'} />
         <div className="intro">

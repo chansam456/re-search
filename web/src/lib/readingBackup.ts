@@ -4,7 +4,9 @@ import type { ReadingSnapshot, ReadingStore } from './readingState.ts'
 
 export function serializeReadingBackup(snapshot: ReadingSnapshot) {
   const { version, saved, finished, negative, editions, theme, season } = snapshot
-  return JSON.stringify({ version, saved, finished, negative, editions, theme, season }, null, 2)
+  const text = JSON.stringify({ version, saved, finished, negative, editions, theme, season }, null, 2)
+  parseReadingBackup(text)
+  return text
 }
 
 export function parseReadingBackup(text: string): ReadingSnapshot {

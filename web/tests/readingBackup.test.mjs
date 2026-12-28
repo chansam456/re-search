@@ -9,10 +9,13 @@ const paper = id => ({
 })
 const backup = {
   version: 1,
-  saved: [paper('a')],
+  saved: [paper('a'), paper('e')],
   finished: { b: paper('b') },
   negative: [paper('c')],
-  editions: { '2026-12-24': [{ id: 'd', bucket: 'arxiv', reason: 'Reason', score: .5 }] },
+  editions: { '2026-12-24': [
+    { id: 'd', bucket: 'arxiv', reason: 'Reason', score: .5 },
+    { id: 'f', bucket: 'scholar', score: .2 },
+  ] },
   theme: 'light',
   season: 'Spring',
 }
@@ -34,6 +37,17 @@ test('backup round-trips all six fields and omits published data', () => {
   const text = serializeReadingBackup({ ...backup, feed: { items: [] }, pool: { papers: {} } })
   assert.deepEqual(JSON.parse(text), backup)
   assert.deepEqual(parseReadingBackup(text), backup)
+})
+
+test('export refuses to produce a backup the importer would reject', () => {
+  for (const [overrides, error] of [
+    [{ version: 2 }, /unsupported/],
+    [{ season: undefined }, /season/],
+    [{ saved: [{ ...paper('a'), url: 'file:///private' }] }, /saved/],
+    [{ editions: { '2026-12-24': [{ id: 'd', score: Infinity }] } }, /editions/],
+  ]) {
+    assert.throws(() => serializeReadingBackup({ ...backup, ...overrides }), error)
+  }
 })
 
 test('rejects malformed, incomplete, unsupported, and unsafe backups', () => {
