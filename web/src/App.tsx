@@ -72,7 +72,7 @@ function FilterPicker<T extends string>({ label, options, selected, onChange, si
         {single ? 'Sort' : label}
         {!single && (
           <span className="filter-count" aria-hidden="true" style={{
-            width: selected.length ? `${1.25 + (String(selected.length).length - 1) * 0.45}rem` : 0,
+            width: `${1.25 + (Math.max(1, String(selected.length).length) - 1) * 0.45}rem`,
           }} data-visible={selected.length > 0}>{selected.length}</span>
         )}
       </summary>

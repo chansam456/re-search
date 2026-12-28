@@ -64,7 +64,10 @@ h1 {
   flex: none;
   color: var(--muted);
   font-size: .78rem;
-  padding: .2rem 0;
+  font-variant-numeric: tabular-nums;
+  min-width: 1.15rem;
+  padding: .2rem .25rem;
+  text-align: center;
   background: var(--raised);
   border-radius: .5rem;
 }
@@ -216,10 +219,11 @@ select {
   background: var(--surface);
   border-radius: 1rem;
   font-size: .75rem;
+  font-variant-numeric: tabular-nums;
+  margin-inline-start: .45rem;
   opacity: 0;
 }
 .filter-count[data-visible="true"] {
-  margin-inline-start: .45rem;
   opacity: 1;
 }
 @media (prefers-reduced-motion: no-preference) {
