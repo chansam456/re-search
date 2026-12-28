@@ -4,23 +4,28 @@ import { test } from 'node:test'
 import { loadCandidatePool, loadFeed } from '../src/lib/feed.ts'
 
 const base = new URL('https://example.org/re-search/data/')
+const fixtureDir = new URL('./fixtures/feed/', import.meta.url)
+const readFixture = name => readFile(new URL(name, fixtureDir), 'utf8')
 const signal = () => new AbortController().signal
 const respond = body => async () => Response.json(body)
-const publishedFeed = JSON.parse(await readFile(new URL('../public/data/feed.json', import.meta.url)))
+const publishedFeed = JSON.parse(await readFixture('feed.json'))
 
 test('loads a published feed and matching pool from the configured directory', async () => {
   const request = async (url, options) => {
     assert.equal(options.signal, active)
     assert.equal(options.redirect, 'error')
     assert.equal(options.credentials, 'omit')
-    assert.equal(url.href, new URL(url.pathname.split('/').at(-1), base).href)
-    return new Response(await readFile(new URL('../public/data/' + url.pathname.split('/').at(-1), import.meta.url)))
+    const name = url.pathname.split('/').at(-1)
+    assert.ok(name === 'feed.json' || name === publishedFeed.candidateUrl)
+    assert.equal(url.href, new URL(name, base).href)
+    return new Response(await readFixture(name))
   }
   const active = signal()
   const feed = await loadFeed(base, active, request)
   const pool = await loadCandidatePool(base, feed, active, request)
   assert.equal(pool.editionId, feed.editionId)
   assert.deepEqual(feed.items, publishedFeed.items)
+  assert.deepEqual(pool.lists.arxiv, [feed.items[0].id])
 })
 
 test('legacy feed needs no candidate request', async () => {
@@ -35,7 +40,7 @@ test('rejects malformed JSON and unsafe paper links', async () => {
 })
 
 test('rejects mismatched editions, unresolved records, and malformed ranking settings', async () => {
-  const pool = JSON.parse(await readFile(new URL('../public/data/' + publishedFeed.candidateUrl, import.meta.url)))
+  const pool = JSON.parse(await readFixture(publishedFeed.candidateUrl))
   await assert.rejects(loadCandidatePool(base, { ...publishedFeed, editionId: '2000-01-01' }, signal(), respond(pool)), /Stale/)
   pool.lists.arxiv.push('constructor')
   await assert.rejects(loadCandidatePool(base, publishedFeed, signal(), respond(pool)), /Invalid candidate/)

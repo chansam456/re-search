@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 2,
+  "editionId": "2026-12-24",
+  "generatedAt": "2026-12-24T14:17:00Z",
+  "candidateUrl": "candidates-2026-12-24.json",
+  "aliases": {
+    "previous-paper-id": "fixture-paper"
+  },
+  "items": [
+    {
+      "id": "fixture-paper",
+      "title": "A sample research paper",
+      "authors": ["Sample Author"],
+      "url": "https://example.org/papers/fixture-paper",
+      "pdfUrl": "https://example.org/papers/fixture-paper.pdf",
+      "bucket": "arxiv"
+    }
+  ]
+}

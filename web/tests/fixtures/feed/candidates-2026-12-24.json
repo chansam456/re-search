@@ -1,0 +1,30 @@
+{
+  "editionId": "2026-12-24",
+  "papers": {
+    "fixture-paper": {
+      "id": "fixture-paper",
+      "title": "A sample research paper",
+      "authors": ["Sample Author"],
+      "url": "https://example.org/papers/fixture-paper",
+      "pdfUrl": "https://example.org/papers/fixture-paper.pdf"
+    }
+  },
+  "lists": {
+    "arxiv": ["fixture-paper"],
+    "conference": [],
+    "scholar": []
+  },
+  "settings": {
+    "quota": 10,
+    "venueMinimum": 2,
+    "exploration": 2,
+    "historyDays": 90,
+    "negativePenalty": 0.15,
+    "venues": ["CVPR", "ICLR", "ICML", "NeurIPS"],
+    "weights": {
+      "arxiv": [0.45, 0.1, 0.3, 0.15],
+      "conference": [0.6, 0.15, 0.05, 0.2],
+      "scholar": [0.5, 0.3, 0.05, 0.15]
+    }
+  }
+}
