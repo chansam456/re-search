@@ -1,60 +1,37 @@
+import { canonicalId } from './papers.ts'
 import type { Feed, Paper, Pool } from './papers.ts'
 import { personalize } from './ranking.ts'
+import type { Choice, EditionHistory, ReadingSnapshot } from './readingState.ts'
 
-export function readLocal<T>(key: string, fallback: T): T {
-  try {
-    return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback
-  } catch {
-    return fallback
-  }
+export type EditionUpdate = { id: string; items: Paper[]; historyDays: number }
+
+function cutoff(editionId: string, historyDays: number) {
+  return Date.parse(editionId) - historyDays * 86400000
 }
 
-export function writeLocal(key: string, value: unknown) {
-  try {
-    localStorage.setItem(key, JSON.stringify(value))
-  } catch {
-    // Storage can be disabled or full. Keep the current session usable.
-  }
-}
-
-export function canonical(papers: Paper[], aliases: Record<string, string>) {
-  const unique = new Map<string, Paper>()
-  for (const paper of papers) {
-    const id = aliases[paper.id] ?? paper.id
-    unique.set(id, { ...paper, id, references: paper.references?.map(key => aliases[key] ?? key) })
-  }
-  return [...unique.values()]
-}
-
-type Choice = Pick<Paper, 'id' | 'bucket' | 'reason' | 'score'>
-type History = Record<string, Choice[]>
-const historyKey = 'research:editions'
-
-export function loadEdition(feed: Feed, pool: Pool) {
+export function selectEdition(feed: Feed, pool: Pool, snapshot: ReadingSnapshot): Paper[] {
   if (pool.editionId !== feed.editionId) throw new Error('Stale candidate data')
-  const history = readLocal<History>(historyKey, {})
   const aliases = feed.aliases ?? {}
-  const choices = history[pool.editionId]
-  if (choices && choices.every(p => pool.papers[p.id])) {
-    return choices.map(p => ({ ...pool.papers[p.id], ...p }))
+  const day = pool.editionId
+  const existing = snapshot.editions[day]?.map(choice => ({ ...choice, id: canonicalId(choice.id, aliases) }))
+  if (existing && new Set(existing.map(paper => paper.id)).size === existing.length &&
+    existing.every(paper => Object.hasOwn(pool.papers, paper.id))) {
+    return existing.map(choice => ({ ...pool.papers[choice.id], ...choice }))
   }
-  const finished = canonical(Object.values(readLocal('research:finished', {})), aliases)
-  const saved = readLocal<Paper[]>('research:v1:saved', [])
-  const negatives = canonical(readLocal<Paper[]>('research:negative', []), aliases)
-  const profile = canonical([...saved, ...finished], aliases).map(p => pool.papers[p.id] ?? p)
-  const cutoff = Date.parse(pool.editionId) - pool.settings.historyDays * 86400000
-  const prior = Object.entries(history).filter(([day]) => day < pool.editionId && Date.parse(day) >= cutoff)
-  const excluded = prior.flatMap(([, rows]) => rows.map(p => aliases[p.id] ?? p.id))
-  excluded.push(...finished.map(p => p.id), ...negatives.map(p => p.id))
-  return personalize(pool, profile, negatives, excluded)
+
+  const finished = Object.values(snapshot.finished)
+  const profile = [...new Map([...snapshot.saved, ...finished].map(paper => [paper.id, paper])).values()]
+  const start = cutoff(day, pool.settings.historyDays)
+  const excluded = Object.entries(snapshot.editions)
+    .filter(([date]) => date < day && Date.parse(date) >= start)
+    .flatMap(([, choices]) => choices.map(choice => canonicalId(choice.id, aliases)))
+  excluded.push(...finished.map(paper => paper.id), ...snapshot.negative.map(paper => paper.id))
+  return personalize(pool, profile, snapshot.negative, excluded)
 }
 
-export function saveEdition(pool: Pool, items: Paper[]) {
-  const history = readLocal<History>(historyKey, {})
-  const cutoff = Date.parse(pool.editionId) - pool.settings.historyDays * 86400000
-  for (const day of Object.keys(history)) {
-    if (Date.parse(day) < cutoff) delete history[day]
-  }
-  history[pool.editionId] = items.map(({ id, bucket, reason, score }) => ({ id, bucket, reason, score }))
-  writeLocal(historyKey, history)
+export function recordEdition(history: EditionHistory, { id, items, historyDays }: EditionUpdate): EditionHistory {
+  const start = cutoff(id, historyDays)
+  const recent = Object.fromEntries(Object.entries(history).filter(([day]) => Date.parse(day) >= start))
+  const choices: Choice[] = items.map(({ id, bucket, reason, score }) => ({ id, bucket, reason, score }))
+  return { ...recent, [id]: choices }
 }

@@ -1,39 +1,6 @@
 RELEVANCE_WEIGHT = 60
 RECENCY_WEIGHT = 40
 
-TOPICS = {
-    "Reinforcement Learning": [
-        "reinforcement learning",
-        "RLVR",
-        "GRPO",
-        "reward hacking",
-        "policy optimization",
-    ],
-    "Language Models": [
-        "large language models",
-        "LLM",
-        "post-training",
-        "knowledge distillation",
-    ],
-    "Efficient Architectures": [
-        "linear attention",
-        "state space models",
-        "recurrent memory",
-        "hybrid architectures",
-    ],
-    "Personalization": [
-        "personalization",
-        "adaptive learning",
-        "human feedback",
-    ],
-}
-
-TOPICS.update({
-    "Robotics": ["imitation learning", "robotics", "robot manipulation", "visuomotor"],
-    "Multi-agent learning": ["multi-agent", "multiagent", "cooperative learning"],
-    "Computer vision": ["computer vision", "image generation", "vision-language", "object detection"],
-})
-
 CATEGORIES = ["cs.LG", "cs.CL", "cs.AI", "cs.CV", "cs.RO", "cs.MA"]
 VENUES = ["CVPR", "ICLR", "ICML", "NeurIPS"]
 SCHEDULE = (0, 3)

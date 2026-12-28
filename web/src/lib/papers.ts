@@ -51,3 +51,79 @@ export type Pool = {
     historyDays: number
   }
 }
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+export function strings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === 'string')
+}
+
+export function numbers(value: unknown, length?: number): value is number[] {
+  return Array.isArray(value) && (length === undefined || value.length === length) &&
+    value.every(item => typeof item === 'number' && Number.isFinite(item))
+}
+
+export function isStringMap(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every(item => typeof item === 'string')
+}
+
+export function isDate(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
+
+export function isEditionId(value: unknown): value is string {
+  return isDate(value) && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    new Date(value).toISOString().slice(0, 10) === value
+}
+
+export function isBucket(value: unknown): value is Bucket {
+  return value === 'scholar' || value === 'conference' || value === 'arxiv'
+}
+
+function isHttpUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false
+  try {
+    const { protocol } = new URL(value)
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function optional(value: unknown, check: (value: unknown) => boolean) {
+  return value === undefined || check(value)
+}
+
+function isVenue(value: unknown) {
+  return isRecord(value) && typeof value.name === 'string' && Number.isInteger(value.year) &&
+    typeof value.track === 'string' && isHttpUrl(value.url) &&
+    optional(value.presentation, item => typeof item === 'string')
+}
+
+function isEvidence(value: unknown) {
+  return isRecord(value) && isBucket(value.source) && typeof value.method === 'string' &&
+    optional(value.seedIds, strings) && optional(value.seedUrl, isHttpUrl) &&
+    [value.seedPaperId, value.seedTitle].every(item => optional(item, item => typeof item === 'string'))
+}
+
+export function isPaper(value: unknown): value is Paper {
+  if (!isRecord(value)) return false
+  return typeof value.id === 'string' && value.id.length > 0 && typeof value.title === 'string' &&
+    strings(value.authors) && isHttpUrl(value.url) && optional(value.pdfUrl, isHttpUrl) &&
+    optional(value.publishedAt, isDate) && optional(value.bucket, isBucket) &&
+    optional(value.externalIds, isStringMap) && optional(value.embedding, numbers) &&
+    optional(value.venues, item => Array.isArray(item) && item.every(isVenue)) &&
+    optional(value.evidence, item => Array.isArray(item) && item.every(isEvidence)) &&
+    optional(value.authorAffiliations, item => Array.isArray(item) && item.every(strings)) &&
+    optional(value.signals, item => isRecord(item) &&
+      Object.entries(item).every(([bucket, pair]) => isBucket(bucket) && numbers(pair, 2))) &&
+    [value.summary, value.reason, value.embeddingModel].every(item => optional(item, item => typeof item === 'string')) &&
+    [value.tags, value.categories, value.references].every(item => optional(item, strings)) &&
+    [value.score, value.curated].every(item => optional(item, item => typeof item === 'number' && Number.isFinite(item)))
+}
+
+export function canonicalId(id: string, aliases: Record<string, string>) {
+  return Object.hasOwn(aliases, id) ? aliases[id] : id
+}

@@ -15,6 +15,7 @@ from pipeline.config import HISTORY_DAYS, SCHEDULE, SETTINGS, VENUES
 from pipeline.embeddings import enrich_embeddings
 from pipeline.merge import merge_candidates
 from pipeline.models import Result
+from pipeline.profile import DEFAULT_PROFILE, load_topics
 from pipeline.evaluate import compare
 from pipeline.select import build_pool, score_seeds, select_edition
 from pipeline.sources import arxiv, conferences, semantic_scholar
@@ -91,7 +92,7 @@ def collect(client, now, cache, state, baseline=False):
     return records, statuses, seeds
 
 
-def publish(output, now, previous, state, cache, client, baseline=False):
+def publish(output, now, previous, state, cache, client, baseline=False, *, topics: dict[str, list[str]]):
     edition = now.date().isoformat()
     print(f"Building edition {edition}", flush=True)
     identities = state.setdefault("identities", {})
@@ -115,7 +116,7 @@ def publish(output, now, previous, state, cache, client, baseline=False):
     aliases = identities["aliases"]
     excluded = {aliases.get(i, i) for ids in history.values() for i in ids}
     excluded.update(aliases.get(s["id"], s["id"]) for s in seeds)
-    pool = build_pool(merged, excluded, now)
+    pool = build_pool(merged, excluded, now, topics)
     candidates = list(pool["papers"].values())
     if not candidates:
         raise RuntimeError("No eligible papers. Keeping the previous deployment.")
@@ -204,8 +205,14 @@ def main():
     mode.add_argument("--previous", type=Path)
     parser.add_argument("--edition")
     parser.add_argument("--cache", type=Path, default=Path(".local/retrieval"))
+    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE,
+                        help="TOML topic profile (default: profiles/default.toml)")
     parser.add_argument("--baseline", action="store_true", help="Run a fixed-seed comparison outside the site")
     args = parser.parse_args()
+    try:
+        topics = load_topics(args.profile)
+    except (OSError, ValueError) as error:
+        parser.error(f"invalid --profile {args.profile}: {error}")
     now = edition_time(datetime.now(timezone.utc), args.edition)
     previous = {}
     state = {}
@@ -230,7 +237,7 @@ def main():
                      ignore=lambda path, names: {"scholar-pool.json"})
         args.cache = baseline_cache
     with httpx.Client(timeout=30, follow_redirects=True) as http:
-        publish(args.out, now, previous, state, args.cache, Client(http), args.baseline)
+        publish(args.out, now, previous, state, args.cache, Client(http), args.baseline, topics=topics)
     if args.baseline:
         compare(published_path, args.out, Path(".local/comparison.json"))
 

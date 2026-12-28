@@ -2,18 +2,22 @@ import { Fragment, useEffect, useId, useState } from 'react'
 import './App.css'
 import Maple from './Maple'
 import { seasons } from './lib/reading-tree/leaves.js'
-import type { Season } from './lib/reading-tree/leaves.js'
 
 import type { Paper, Feed, Bucket, Pool } from './lib/papers'
 import { buckets } from './lib/ranking'
-import { canonical, loadEdition, saveEdition, readLocal, writeLocal } from './lib/history'
+import { loadFeed, loadCandidatePool } from './lib/feed'
+import { selectEdition } from './lib/history'
+import { hydrateReadingSnapshot, refreshReadingPapers } from './lib/readingState'
+import type { ReadingStore } from './lib/readingState'
+import { serializeReadingBackup } from './lib/readingBackup'
+import { useReadingState } from './useReadingState'
 
-const finishedStorageKey = 'research:finished'
-const seasonStorageKey = 'research:v1:maple-season'
+const emptyReading = hydrateReadingSnapshot({})
+
+type Publication = { root: URL; feed: Feed; pool?: Pool | null }
 const paperViews = ['Suggested', 'Saved', 'Read', 'Less like this'] as const
 
 const labels = { scholar: 'Semantic Scholar', conference: 'Conferences', arxiv: 'arXiv' }
-const dataRoot = import.meta.env.BASE_URL + 'data/'
 
 function PaperAuthors({ paper }: { paper: Paper }) {
   const id = useId()
@@ -109,167 +113,103 @@ function RecommendationInfo({ reason }: { reason: string }) {
   )
 }
 
-function App() {
+function App({ dataRoot, readingStore }: { dataRoot: URL; readingStore: ReadingStore }) {
+  const { snapshot, dispatch, storageError } = useReadingState(readingStore)
+  const { saved, finished, negative, season, theme } = snapshot ?? emptyReading
   const [sources, setSources] = useState<Bucket[]>([])
   const [year, setYear] = useState('')
   const [track, setTrack] = useState('')
   const [presentation, setPresentation] = useState('')
-  const [negative, setNegative] = useState<Paper[]>(() => readLocal('research:negative', []))
-  const [pool, setPool] = useState<Pool | null>(null)
-  const [fallback, setFallback] = useState(false)
-  const [feed, setFeed] = useState<Feed | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState<Paper[]>(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem('research:v1:saved') ?? '[]')
-      return Array.isArray(stored) ? stored : []
-    } catch {
-      return []
-    }
-  });
-
-  const [finished, setFinished] = useState<Record<string, Paper>>(() => {
-    try {
-      const stored = JSON.parse(localStorage.getItem(finishedStorageKey) ?? '{}')
-      return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}
-    } catch {
-      return {}
-    }
-  })
-
+  const [publication, setPublication] = useState<Publication | null>(null)
+  const [edition, setEdition] = useState<{ pool: Pool; items: Paper[] } | null>(null)
+  const [failedRoot, setFailedRoot] = useState<URL | null>(null)
+  const activePublication = publication?.root === dataRoot ? publication : null
+  const feed = activePublication?.feed
+  const pool = activePublication?.pool
+  const fallback = Boolean(feed?.candidateUrl && pool === null)
+  const error = failedRoot === dataRoot ? 'Could not load the feed' : null
   const [view, setView] = useState<(typeof paperViews)[number]>('Suggested')
   const [departures, setDepartures] = useState<{ paper: Paper; index: number }[]>([])
-  const [season, setSeason] = useState<Season>(() => {
-    const stored = readLocal<Season>(seasonStorageKey, 'Fall')
-    return seasons.includes(stored) ? stored : 'Fall'
-  })
   const [query, setQuery] = useState('')
   const [abstractPaper, setAbstractPaper] = useState<Paper | null>(null)
   const [selectedTopics, setSelectedTopics] = useState<string[]>([])
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    try {
-      const stored = localStorage.getItem('research:v1:theme')
-      if (stored === 'light' || stored === 'dark') return stored
-    } catch {
-      // The default theme is available without storage.
-    }
-    return 'dark'
-  })
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    try {
-      localStorage.setItem('research:v1:theme', theme)
-    } catch {
-      // The current tab can still switch themes.
-    }
   }, [theme])
-
-  useEffect(() => writeLocal(seasonStorageKey, season), [season])
 
   const [sort, setSort] = useState('ranked')
 
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    async function loadFeed() {
-      const response = await fetch(dataRoot + 'feed.json', { signal })
-      if (!response.ok) throw new Error('Could not load the feed')
-      const data: Feed = await response.json()
+    async function load() {
+      const data = await loadFeed(dataRoot, signal)
       if (signal.aborted) return
-      setFeed(data)
-      const aliases = data.aliases ?? {}
-      const refreshHistory = (items: Paper[]) => {
-        const current = new Map(items.map(p => [p.id, p]))
-        function refresh(old: Paper) {
-          const paper = current.get(old.id)
-          if (!paper) return old
-          return {
-            ...paper, references: paper.references ?? old.references,
-            embedding: paper.embedding ?? old.embedding,
-            embeddingModel: paper.embeddingModel ?? old.embeddingModel,
-          }
-        }
-        setSaved(previous => canonical(previous, aliases).map(refresh))
-        setFinished(previous => Object.fromEntries(
-          canonical(Object.values(previous), aliases).map(p => [p.id, refresh(p)]),
-        ))
-      }
-      refreshHistory(data.items)
-      setNegative(previous => canonical(previous, aliases))
-      if (!data.candidateUrl) return
+      setPublication({ root: dataRoot, feed: data })
       try {
-        const response = await fetch(dataRoot + data.candidateUrl, { signal })
-        if (!response.ok) throw new Error('Candidates unavailable')
-        const candidates: Pool = await response.json()
-        if (signal.aborted) return
-        const edition = loadEdition(data, candidates)
-        refreshHistory(Object.values(candidates.papers))
-        setFeed({ ...data, items: edition })
-        setPool(candidates)
+        const candidates = await loadCandidatePool(dataRoot, data, signal)
+        if (!signal.aborted) setPublication({ root: dataRoot, feed: data, pool: candidates })
       } catch {
-        if (!signal.aborted) setFallback(true)
+        if (!signal.aborted) setPublication({ root: dataRoot, feed: data, pool: null })
       }
     }
-    loadFeed().catch(() => {
-      if (!signal.aborted) setError('Could not load the feed')
+    load().catch(() => {
+      if (!signal.aborted) setFailedRoot(dataRoot)
     })
     return () => controller.abort()
-  }, [])
+  }, [dataRoot])
 
   useEffect(() => {
-    if (pool && feed) saveEdition(pool, feed.items)
-  }, [pool, feed])
-
-  useEffect(() => writeLocal('research:negative', negative), [negative])
-
-  // Update saved papers in localStorage
-  useEffect(() => {
-      try {
-      localStorage.setItem('research:v1:saved', JSON.stringify(saved))
-    } catch {
-      // Bookmarks remain usable in this tab when browser storage is unavailable.
+    if (!feed || pool === undefined) return
+    let active = true
+    async function select(feed: Feed, pool: Pool | null) {
+      const reading = await readingStore.load()
+      if (!active) return
+      const aliases = feed.aliases ?? {}
+      const papers = pool ? [...feed.items, ...Object.values(pool.papers)] : feed.items
+      if (!pool) {
+        await dispatch({ type: 'refresh-papers', aliases, papers })
+        return
+      }
+      const refreshed = refreshReadingPapers(reading, aliases, papers)
+      const items = selectEdition(feed, pool, refreshed)
+      setEdition({ pool, items })
+      await dispatch({
+        type: 'refresh-papers', aliases, papers,
+        edition: { id: pool.editionId, items, historyDays: pool.settings.historyDays },
+      })
     }
-    }, [saved])
-  
-  useEffect(() => {
-    try {
-      localStorage.setItem(finishedStorageKey, JSON.stringify(finished))
-    } catch {
-      // The reading list remains usable in this tab when browser storage is unavailable.
-    }
-  }, [finished])
+    void select(feed, pool).catch(() => {
+      if (active) setEdition(null)
+    })
+    return () => { active = false }
+  }, [feed, pool, readingStore, dispatch])
+
+  function exportReadingBackup() {
+    if (!snapshot) return
+    const backup = new Blob([serializeReadingBackup(snapshot)], { type: 'application/json' })
+    const url = URL.createObjectURL(backup)
+    const download = document.createElement('a')
+    download.href = url
+    download.download = 'research-reading-backup.json'
+    download.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
   function toggleFinished(paper: Paper) {
-    if (view === 'Read' && Object.hasOwn(finished, paper.id)) retainPaper(paper)
-    setFinished(previous => {
-      if (!Object.hasOwn(previous, paper.id)) {
-        return { ...previous, [paper.id]: paper }
-      }
-
-      const next = { ...previous }
-      delete next[paper.id]
-      return next
-    })
+    const isRead = Object.hasOwn(finished, paper.id)
+    if (view === 'Read' && isRead) retainPaper(paper)
+    void dispatch({ type: 'set-read', paper, value: !isRead })
   }
 
-  // Toggling save property
   function toggleSave(paper: Paper) {
-    if ((view === 'Suggested' && !savedIds.has(paper.id)) || (view === 'Saved' && savedIds.has(paper.id))) {
-      retainPaper(paper)
-    }
-    setSaved(previous => {
-      const isSaved = previous.some(item => item.id === paper.id)
-
-      if (isSaved) {
-        return previous.filter(item => item.id !== paper.id)
-      }
-
-      return [...previous, paper]
-    })
+    const isSaved = savedIds.has(paper.id)
+    if ((view === 'Suggested' && !isSaved) || (view === 'Saved' && isSaved)) retainPaper(paper)
+    void dispatch({ type: 'set-saved', paper, value: !isSaved })
   }
 
-  const items = feed?.items ?? []
+  const items = edition && edition.pool === pool ? edition.items : feed?.items ?? []
   const dismissed = new Set(negative.map(p => p.id))
   const venues = items.flatMap(p => p.venues ?? [])
   const years = [...new Set(venues.map(v => String(v.year)))].sort().reverse()
@@ -284,12 +224,12 @@ function App() {
     const isRead = Object.hasOwn(finished, paper.id)
     return (
       <div className="paper-actions">
-        <button className="paper-control" type="button" aria-pressed={isSaved}
+        <button className="paper-control" type="button" disabled={!snapshot} aria-pressed={isSaved}
           aria-label={`${isSaved ? 'Remove bookmark' : 'Save'}: ${paper.title}`}
           onClick={() => toggleSave(paper)}>
           {isSaved ? '★ Saved' : '☆ Save'}
         </button>
-        <button className="paper-control" type="button" aria-pressed={isRead}
+        <button className="paper-control" type="button" disabled={!snapshot} aria-pressed={isRead}
           aria-label={`${isRead ? 'Mark unread' : 'Mark read'}: ${paper.title}`}
           onClick={() => toggleFinished(paper)}>
           {isRead ? '✓ Read' : 'Mark read'}
@@ -303,10 +243,10 @@ function App() {
           <a href={paper.pdfUrl} target="_blank" rel="noreferrer">PDF <span aria-hidden="true">↗</span></a>
         )}
         {dismissed.has(paper.id) ? (
-          <button className="text-button" type="button" aria-label={`Undo Less like this for ${paper.title}`}
+          <button className="text-button" type="button" disabled={!snapshot} aria-label={`Undo Less like this for ${paper.title}`}
             onClick={() => restoreSuggestion(paper.id)}>Undo</button>
         ) : (
-          <button className="text-button" type="button"
+          <button className="text-button" type="button" disabled={!snapshot}
             onClick={() => hideSuggestion(paper)}>
             Less like this
           </button>
@@ -335,13 +275,14 @@ function App() {
 
   function hideSuggestion(paper: Paper) {
     if (view === 'Suggested') retainPaper(paper)
-    setNegative(old => old.some(item => item.id === paper.id) ? old : [...old, paper])
+    void dispatch({ type: 'set-dismissed', paper, value: true })
   }
 
   function restoreSuggestion(id: string) {
     const paper = negative.find(item => item.id === id)
-    if (view === 'Less like this' && paper) retainPaper(paper)
-    setNegative(previous => previous.filter(item => item.id !== id))
+    if (!paper) return
+    if (view === 'Less like this') retainPaper(paper)
+    void dispatch({ type: 'set-dismissed', paper, value: false })
   }
 
   const matchesFilters = (paper: Paper) => {
@@ -443,13 +384,18 @@ function App() {
           <div className="maple-seasons" role="group" aria-label="Maple season">
             {seasons.map(option => (
               <button key={option} type="button" aria-pressed={option === season}
-                onClick={() => setSeason(option)}>{option}</button>
+                disabled={!snapshot} onClick={() => void dispatch({ type: 'set-season', value: option })}>{option}</button>
             ))}
           </div>
-          <button className="theme-button" type="button" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+          <button className="theme-button" type="button" disabled={!snapshot}
+            onClick={() => void dispatch({ type: 'set-theme', value: theme === 'dark' ? 'light' : 'dark' })}>
             {theme === 'dark' ? 'Light mode' : 'Dark mode'}
           </button>
+          <button className="theme-button" type="button" disabled={!snapshot} onClick={exportReadingBackup}>
+            Export reading data
+          </button>
         </header>
+        {storageError && <p role="status">{storageError}</p>}
         <Maple papers={finished} season={season} dark={theme === 'dark'} />
         <div className="intro">
           <h1>Your research feed</h1>

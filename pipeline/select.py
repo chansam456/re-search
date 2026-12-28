@@ -39,12 +39,12 @@ def shortlist(papers, bucket, edition):
     return list(dict.fromkeys(p["id"] for p in ordered))[:POOL_LIMIT]
 
 
-def build_pool(merged, excluded, now):
+def build_pool(merged, excluded, now, topics: dict[str, list[str]]):
     groups = {source: [] for source in SETTINGS["weights"]}
     for paper in merged.values():
         if paper["id"] in excluded:
             continue
-        paper["tags"] = match_topics(paper)
+        paper["tags"] = match_topics(paper, topics)
         for source in {e["source"] for e in paper["evidence"]}:
             groups[source].append(paper)
     lists = {name: shortlist(group, name, now.date().isoformat()) for name, group in groups.items()}

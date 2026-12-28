@@ -1,0 +1,8 @@
+[topics]
+"Reinforcement Learning" = ["reinforcement learning", "RLVR", "GRPO", "reward hacking", "policy optimization"]
+"Language Models" = ["large language models", "LLM", "post-training", "knowledge distillation"]
+"Efficient Architectures" = ["linear attention", "state space models", "recurrent memory", "hybrid architectures"]
+"Personalization" = ["personalization", "adaptive learning", "human feedback"]
+"Robotics" = ["imitation learning", "robotics", "robot manipulation", "visuomotor"]
+"Multi-agent learning" = ["multi-agent", "multiagent", "cooperative learning"]
+"Computer vision" = ["computer vision", "image generation", "vision-language", "object detection"]
