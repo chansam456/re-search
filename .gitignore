@@ -28,6 +28,8 @@ __pycache__/
 *.md
 !AGENTS.md
 !/pipeline/README.md
+!/pipeline/seeds/README.md
+!/profiles/README.md
 
 /web/public/data/candidates-*.json
 /web/public/data/archive-*.json

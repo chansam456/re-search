@@ -16,18 +16,9 @@ The pipeline can reuse recent candidates and conference catalogs when a source f
 
 ## Seed papers
 
-Start with 5 to 10 arXiv papers you like or papers you contributed to or wrote. These seeds shape the shared feed. Use the [annotated template](seeds.example.json) to edit [`seeds.json`](seeds.json). Add one object per paper and use each arXiv ID once.
-
-| Field | What to enter |
-| --- | --- |
-| `id` | The bare arXiv ID as a string. For `https://arxiv.org/abs/1706.03762v2`, enter `"1706.03762"`. |
-| `title` | The title as listed on Semantic Scholar. The pipeline checks it against the resolved record. |
-| `area` | An optional label for your own reference, such as `"Robotics"`. |
-| `_comment` | Optional notes. |
+To choose or update seeds for your feed, follow the [seed paper setup guide](seeds/README.md).
 
 The [Semantic Scholar loader](sources/semantic_scholar.py) resolves the seeds by arXiv ID. For each edition, it uses the date to draw three reproducible samples that each keep about half the resolved seeds. Each sample goes to the Recommendations API as positive examples. The Graph API looks up references and citations for every resolved seed. A paper linked to more than one seed can fill a bridge slot. The seed papers themselves are excluded from the recommendations.
-
-If a run logs `Unresolved seed`, check the arXiv ID and copy the title from the matching Semantic Scholar record.
 
 ## Candidate selection and embeddings
 
@@ -55,7 +46,7 @@ The selector aims for 10 unique papers per bucket. When the pool allows it, conf
 
 | To change | Edit |
 | --- | --- |
-| Topic keywords and arXiv categories | Edit [`profiles/default.toml`](../profiles/default.toml) or pass another file with `--profile`, such as [`profiles/robotics.toml`](../profiles/robotics.toml). To use another profile in production, pass it to each pipeline invocation in the refresh workflow. |
+| Topic keywords and arXiv categories | Follow the [profile setup guide](../profiles/README.md) to choose or create a profile and use it for local or scheduled runs. |
 | Relative weight of each scoring signal | Edit `SETTINGS["weights"]` in [`config.py`](config.py). Each row is ordered as interest, source quality, recency, and diversity. The defaults are `[0.50, 0.30, 0.05, 0.15]` for Semantic Scholar, `[0.60, 0.15, 0.05, 0.20]` for conferences, and `[0.45, 0.10, 0.30, 0.15]` for arXiv. |
 | Number and mix of picks | Edit `quota`, `venueMinimum`, and `exploration` in `SETTINGS`. `POOL_LIMIT` controls the candidates available per bucket. `HISTORY_DAYS` controls the repeat window. |
 | How strongly dismissals affect the browser | Edit `SETTINGS["negativePenalty"]`. The default of `0.15` scales the highest positive similarity to a dismissed paper. |
@@ -70,13 +61,12 @@ From the repository root, use Python 3.13 and Node.js 24, the versions used in G
 
 ```sh
 python -m pip install -r requirements.txt
-python -m json.tool pipeline/seeds.json > /dev/null &&
 python -m pipeline --bootstrap \
-  --out .local/seed-preview/feed.json \
-  --cache .local/seed-preview/retrieval
+  --out .local/preview/feed.json \
+  --cache .local/preview/retrieval
 ```
 
-Check `sourceStatus.scholar` and `counts.scholar` in the preview feed after editing seeds. `--bootstrap` starts with empty feed history. To carry history forward, use `--previous PATH` with a previous `feed.json` and its matching `state.json` beside it. Use `--edition YYYY-MM-DD` to set the edition date explicitly.
+`--bootstrap` starts with empty feed history. To carry history forward, use `--previous PATH` with a previous `feed.json` and its matching `state.json` beside it. Use `--edition YYYY-MM-DD` to set the edition date explicitly.
 
 | Output | What it contains |
 | --- | --- |

@@ -5,7 +5,7 @@
 [![Firefox 140+](https://img.shields.io/badge/Firefox-140%2B-orange?logo=firefox)](#quick-start-guide)
 [![Node.js 24](https://img.shields.io/badge/Node.js-24-339933?logo=node.js&logoColor=white)](#quick-start-guide)
 
-[Quick start](#quick-start-guide)
+[Quick start](#quick-start-guide) · [Setup](#setup)
 
 ## About
 
@@ -34,3 +34,21 @@ Try the [web dashboard](https://chansam456.github.io/re-search/) or load ReSearc
 5. Open a new tab. ReSearch loads the shared paper feed.
 
 After restarting Firefox, repeat steps 3 and 4 to load the add-on again. [Mozilla's temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
+
+## Setup
+
+Use your own GitHub account to build and host your feed. GitHub Pages makes the feed public. The steps below assume you keep the repository name `re-search`. Replace `YOUR-USERNAME` with your GitHub username.
+
+1. Fork ReSearch to your GitHub account and clone your fork.
+
+   ```sh
+   git clone https://github.com/YOUR-USERNAME/re-search.git
+   cd re-search
+   ```
+
+2. Set up a research profile. Edit [`profiles/default.toml`](profiles/default.toml) to choose which arXiv categories to fetch and which topics to match. You can also use a bundled profile with `--profile`. [Profile setup guide](profiles/README.md)
+3. Choose 5 to 10 seed papers. Add them to [`pipeline/seeds.json`](pipeline/seeds.json) to guide Semantic Scholar recommendations. [Seed paper setup guide](pipeline/seeds/README.md)
+4. Point the [refresh workflow](.github/workflows/refresh.yml) at your Pages site. Change the two `chansam456.github.io` URLs that download `feed.json` and `state.json` to use `YOUR-USERNAME.github.io`. If you renamed the fork, update the repository path in both URLs and the `base` path for the website in the [Vite config](web/vite.config.ts).
+5. In your fork, enable workflows in **Actions** and select **GitHub Actions** as the source under **Settings → Pages**. If you have a Semantic Scholar API key, add it as the `SEMANTIC_SCHOLAR_API_KEY` repository secret under **Settings → Secrets and variables → Actions**. [GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+6. Commit and push your changes to `main` on your fork. Open **Actions → Refresh ReSearch → Run workflow** and check **Start with an empty feed history** for the first run. Once deployment succeeds, open `https://YOUR-USERNAME.github.io/re-search/` to check your feed. Leave the box unchecked for later manual refreshes. The scheduled refresh runs on Mondays and Thursdays.
+7. Connect Firefox to your feed. Set `dataRoot` in the [Firefox entry point](web/extension/main.tsx) to `https://YOUR-USERNAME.github.io/re-search/data/` and set `host_permissions` in the [extension manifest](web/extension/manifest.json) to `["https://YOUR-USERNAME.github.io/*"]`. From your fork, run `npm --prefix web ci` and `npm --prefix web run build:firefox`. Follow steps 3 through 5 of the [Quick start guide](#quick-start-guide) to load the build and check that the new tab shows your feed.
