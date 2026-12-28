@@ -10,6 +10,7 @@ __pycache__/
 # Frontend dependencies and build output
 /web/node_modules/
 /web/dist/
+/web/dist-firefox/
 
 # Local environment variables
 .env

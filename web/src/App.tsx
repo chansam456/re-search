@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import './App.css'
 import Maple from './Maple'
 import { seasons } from './lib/reading-tree/leaves.js'
@@ -6,10 +6,10 @@ import { seasons } from './lib/reading-tree/leaves.js'
 import type { Paper, Feed, Bucket, Pool } from './lib/papers'
 import { buckets } from './lib/ranking'
 import { loadFeed, loadCandidatePool } from './lib/feed'
-import { selectEdition } from './lib/history'
-import { hydrateReadingSnapshot, refreshReadingPapers } from './lib/readingState'
+import { existingEdition } from './lib/history'
+import { hydrateReadingSnapshot } from './lib/readingState'
 import type { ReadingStore } from './lib/readingState'
-import { serializeReadingBackup } from './lib/readingBackup'
+import { importReadingBackup, serializeReadingBackup } from './lib/readingBackup'
 import { useReadingState } from './useReadingState'
 
 const emptyReading = hydrateReadingSnapshot({})
@@ -113,9 +113,16 @@ function RecommendationInfo({ reason }: { reason: string }) {
   )
 }
 
-function App({ dataRoot, readingStore }: { dataRoot: URL; readingStore: ReadingStore }) {
+function App({ dataRoot, readingStore, allowReadingImport = false }: {
+  dataRoot: URL
+  readingStore: ReadingStore
+  allowReadingImport?: boolean
+}) {
   const { snapshot, dispatch, storageError } = useReadingState(readingStore)
   const { saved, finished, negative, season, theme } = snapshot ?? emptyReading
+  const backupInput = useRef<HTMLInputElement>(null)
+  const [importing, setImporting] = useState(false)
+  const [importStatus, setImportStatus] = useState<{ message: string; error?: boolean } | null>(null)
   const [sources, setSources] = useState<Bucket[]>([])
   const [year, setYear] = useState('')
   const [track, setTrack] = useState('')
@@ -164,21 +171,12 @@ function App({ dataRoot, readingStore }: { dataRoot: URL; readingStore: ReadingS
     if (!feed || pool === undefined) return
     let active = true
     async function select(feed: Feed, pool: Pool | null) {
-      const reading = await readingStore.load()
+      const updated = await dispatch({ type: 'open-publication', feed, pool })
+      if (!active || !pool) return
+      const reading = updated ?? await readingStore.load()
       if (!active) return
-      const aliases = feed.aliases ?? {}
-      const papers = pool ? [...feed.items, ...Object.values(pool.papers)] : feed.items
-      if (!pool) {
-        await dispatch({ type: 'refresh-papers', aliases, papers })
-        return
-      }
-      const refreshed = refreshReadingPapers(reading, aliases, papers)
-      const items = selectEdition(feed, pool, refreshed)
-      setEdition({ pool, items })
-      await dispatch({
-        type: 'refresh-papers', aliases, papers,
-        edition: { id: pool.editionId, items, historyDays: pool.settings.historyDays },
-      })
+      const items = existingEdition(feed, pool, reading)
+      if (items) setEdition({ pool, items })
     }
     void select(feed, pool).catch(() => {
       if (active) setEdition(null)
@@ -195,6 +193,23 @@ function App({ dataRoot, readingStore }: { dataRoot: URL; readingStore: ReadingS
     download.download = 'research-reading-backup.json'
     download.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+
+  async function restoreReadingBackup(file: File) {
+    setImporting(true)
+    setImportStatus(null)
+    try {
+      const imported = await importReadingBackup(readingStore, await file.text(), () =>
+        window.confirm('Replace the reading data and preferences currently stored in this extension?'))
+      if (imported) setImportStatus({ message: 'Reading data imported.' })
+    } catch (error) {
+      setImportStatus({
+        message: error instanceof Error ? error.message : 'Reading data could not be imported.',
+        error: true,
+      })
+    } finally {
+      setImporting(false)
+    }
   }
 
   function toggleFinished(paper: Paper) {
@@ -394,7 +409,20 @@ function App({ dataRoot, readingStore }: { dataRoot: URL; readingStore: ReadingS
           <button className="theme-button" type="button" disabled={!snapshot} onClick={exportReadingBackup}>
             Export reading data
           </button>
+          {allowReadingImport && (
+            <>
+              <button className="theme-button" type="button" disabled={!snapshot || importing}
+                onClick={() => backupInput.current?.click()}>Import reading data</button>
+              <input ref={backupInput} type="file" accept=".json,application/json" aria-label="Reading backup JSON" hidden
+                onChange={event => {
+                  const file = event.currentTarget.files?.[0]
+                  event.currentTarget.value = ''
+                  if (file) void restoreReadingBackup(file)
+                }} />
+            </>
+          )}
         </header>
+        {importStatus && <p role={importStatus.error ? 'alert' : 'status'}>{importStatus.message}</p>}
         {storageError && <p role="status">{storageError}</p>}
         <Maple papers={finished} season={season} dark={theme === 'dark'} />
         <div className="intro">

@@ -9,16 +9,21 @@ function cutoff(editionId: string, historyDays: number) {
   return Date.parse(editionId) - historyDays * 86400000
 }
 
-export function selectEdition(feed: Feed, pool: Pool, snapshot: ReadingSnapshot): Paper[] {
-  if (pool.editionId !== feed.editionId) throw new Error('Stale candidate data')
+export function existingEdition(feed: Feed, pool: Pool, snapshot: ReadingSnapshot): Paper[] | undefined {
   const aliases = feed.aliases ?? {}
-  const day = pool.editionId
-  const existing = snapshot.editions[day]?.map(choice => ({ ...choice, id: canonicalId(choice.id, aliases) }))
+  const existing = snapshot.editions[pool.editionId]?.map(choice => ({ ...choice, id: canonicalId(choice.id, aliases) }))
   if (existing && new Set(existing.map(paper => paper.id)).size === existing.length &&
     existing.every(paper => Object.hasOwn(pool.papers, paper.id))) {
     return existing.map(choice => ({ ...pool.papers[choice.id], ...choice }))
   }
+}
 
+export function selectEdition(feed: Feed, pool: Pool, snapshot: ReadingSnapshot): Paper[] {
+  if (pool.editionId !== feed.editionId) throw new Error('Stale candidate data')
+  const existing = existingEdition(feed, pool, snapshot)
+  if (existing) return existing
+  const { editionId: day } = pool
+  const aliases = feed.aliases ?? {}
   const finished = Object.values(snapshot.finished)
   const profile = [...new Map([...snapshot.saved, ...finished].map(paper => [paper.id, paper])).values()]
   const start = cutoff(day, pool.settings.historyDays)

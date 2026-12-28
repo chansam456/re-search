@@ -1,8 +1,8 @@
 import { isRecord } from './papers.ts'
-import { applyReadingAction, hydrateReadingSnapshot } from './readingState.ts'
+import { applyReadingAction, hydrateReadingSnapshot, readingStorageKey } from './readingState.ts'
 import type { ReadingSnapshot, ReadingStore } from './readingState.ts'
 
-export const readingStorageKey = 'research:reading:v1'
+export { readingStorageKey } from './readingState.ts'
 
 const legacyKeys = {
   saved: 'research:v1:saved',
@@ -94,6 +94,7 @@ export function createWebReadingStore(
       } finally {
         if (updated !== loaded) notify(updated)
       }
+      return updated
     },
     subscribe(listener) {
       if (listeners.size === 0) globalThis.addEventListener?.('storage', storageChanged)

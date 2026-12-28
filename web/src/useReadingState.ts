@@ -25,10 +25,12 @@ export function useReadingState(store: ReadingStore) {
 
   const dispatch = useCallback(async (action: ReadingAction) => {
     try {
-      await store.dispatch(action)
+      const updated = await store.dispatch(action)
       setStorageError(null)
+      return updated
     } catch {
       setStorageError('Reading changes could not be saved on this device.')
+      return null
     }
   }, [store])
 

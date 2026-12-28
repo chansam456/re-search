@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "ReSearch",
+  "version": "0.1.0",
+  "description": "Open your research feed in a new tab.",
+  "icons": {
+    "48": "icon.svg",
+    "96": "icon.svg"
+  },
+  "chrome_url_overrides": {
+    "newtab": "index.html"
+  },
+  "background": {
+    "scripts": ["background.js"],
+    "type": "module"
+  },
+  "permissions": ["storage"],
+  "host_permissions": ["https://chansam456.github.io/*"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "re-search@chansam456.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": ["none"]
+      }
+    }
+  }
+}

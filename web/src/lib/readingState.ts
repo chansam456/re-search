@@ -1,9 +1,10 @@
-import { recordEdition } from './history.ts'
-import type { EditionUpdate } from './history.ts'
+import { recordEdition, selectEdition } from './history.ts'
 import { seasons } from './reading-tree/leaves.js'
 import type { Season } from './reading-tree/leaves.js'
 import { canonicalId, isBucket, isEditionId, isPaper, isRecord } from './papers.ts'
-import type { Paper } from './papers.ts'
+import type { Feed, Paper, Pool } from './papers.ts'
+
+export const readingStorageKey = 'research:reading:v1'
 
 export type Choice = Pick<Paper, 'id' | 'bucket' | 'reason' | 'score'>
 export type EditionHistory = Record<string, Choice[]>
@@ -22,12 +23,12 @@ export type ReadingAction =
   | { type: 'set-saved' | 'set-read' | 'set-dismissed'; paper: Paper; value: boolean }
   | { type: 'set-theme'; value: ReadingSnapshot['theme'] }
   | { type: 'set-season'; value: Season }
-  | { type: 'refresh-papers'; aliases: Record<string, string>; papers: Paper[]; edition?: EditionUpdate }
-  | { type: 'replace'; snapshot: ReadingSnapshot }
+  | { type: 'open-publication'; feed: Feed; pool: Pool | null }
+  | { type: 'replace'; snapshot: ReadingSnapshot; confirmed?: boolean }
 
 export type ReadingStore = {
   load(): Promise<ReadingSnapshot>
-  dispatch(action: ReadingAction): Promise<void>
+  dispatch(action: ReadingAction): Promise<ReadingSnapshot>
   subscribe(listener: (snapshot: ReadingSnapshot) => void): () => void
 }
 
@@ -106,6 +107,18 @@ function setMembership(papers: Paper[], paper: Paper, value: boolean) {
   return value ? [...papers, paper] : papers.filter(item => item.id !== paper.id)
 }
 
+export class ReadingReplacementRequired extends Error {
+  constructor() {
+    super('Confirm before replacing existing reading data.')
+  }
+}
+
+function hasReadingData(snapshot: ReadingSnapshot) {
+  return snapshot.saved.length > 0 || snapshot.negative.length > 0 ||
+    Object.keys(snapshot.finished).length > 0 || Object.keys(snapshot.editions).length > 0 ||
+    snapshot.theme !== 'dark' || snapshot.season !== 'Fall'
+}
+
 export function applyReadingAction(snapshot: ReadingSnapshot, action: ReadingAction): ReadingSnapshot {
   switch (action.type) {
     case 'set-saved': {
@@ -128,11 +141,19 @@ export function applyReadingAction(snapshot: ReadingSnapshot, action: ReadingAct
       return snapshot.theme === action.value ? snapshot : { ...snapshot, theme: action.value }
     case 'set-season':
       return snapshot.season === action.value ? snapshot : { ...snapshot, season: action.value }
-    case 'refresh-papers': {
-      const next = refreshReadingPapers(snapshot, action.aliases, action.papers)
-      return action.edition ? { ...next, editions: recordEdition(next.editions, action.edition) } : next
+    case 'open-publication': {
+      const { feed, pool } = action
+      const papers = pool ? [...feed.items, ...Object.values(pool.papers)] : feed.items
+      const next = refreshReadingPapers(snapshot, feed.aliases ?? {}, papers)
+      if (!pool) return next
+      const items = selectEdition(feed, pool, next)
+      return {
+        ...next,
+        editions: recordEdition(next.editions, { id: pool.editionId, historyDays: pool.settings.historyDays, items }),
+      }
     }
     case 'replace':
+      if (!action.confirmed && hasReadingData(snapshot)) throw new ReadingReplacementRequired()
       return action.snapshot
   }
 }

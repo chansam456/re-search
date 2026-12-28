@@ -1,5 +1,5 @@
 import { isRecord } from './papers.ts'
-import { hydrateReadingSnapshot, readingFields } from './readingState.ts'
+import { hydrateReadingSnapshot, readingFields, ReadingReplacementRequired } from './readingState.ts'
 import type { ReadingSnapshot, ReadingStore } from './readingState.ts'
 
 export function serializeReadingBackup(snapshot: ReadingSnapshot) {
@@ -28,12 +28,12 @@ export async function importReadingBackup(
   store: ReadingStore, text: string, confirmReplacement: () => boolean | Promise<boolean>,
 ): Promise<boolean> {
   const snapshot = parseReadingBackup(text)
-  const current = await store.load()
-  const defaults = hydrateReadingSnapshot({})
-  const hasReadingData = current.saved.length > 0 || current.negative.length > 0 ||
-    Object.keys(current.finished).length > 0 || Object.keys(current.editions).length > 0 ||
-    current.theme !== defaults.theme || current.season !== defaults.season
-  if (hasReadingData && !await confirmReplacement()) return false
-  await store.dispatch({ type: 'replace', snapshot })
+  try {
+    await store.dispatch({ type: 'replace', snapshot })
+  } catch (error) {
+    if (!(error instanceof ReadingReplacementRequired)) throw error
+    if (!await confirmReplacement()) return false
+    await store.dispatch({ type: 'replace', snapshot, confirmed: true })
+  }
   return true
 }
