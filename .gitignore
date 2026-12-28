@@ -27,6 +27,7 @@ __pycache__/
 # Planning files
 *.md
 !AGENTS.md
+!/pipeline/README.md
 
 /web/public/data/candidates-*.json
 /web/public/data/archive-*.json

@@ -1,0 +1,17 @@
+[
+  {
+    "_comment": [
+      "Choose 5 to 10 distinct arXiv papers you like or papers you contributed to or wrote.",
+      "Use the bare arXiv ID and the full title from Semantic Scholar.",
+      "Keep area and _comment only if you want to label or annotate an entry."
+    ],
+    "id": "1706.03762",
+    "title": "Attention Is All You Need",
+    "area": "Architectures"
+  },
+  {
+    "id": "2303.04137",
+    "title": "Diffusion Policy: Visuomotor Policy Learning via Action Diffusion",
+    "area": "Robotics"
+  }
+]
