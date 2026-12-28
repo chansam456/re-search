@@ -56,7 +56,18 @@ h1 {
 }
 .saved-section { margin-bottom: 1.25rem; }
 .filters, .metadata { display: flex; align-items: center; gap: .65rem; }
-.count { color: var(--muted); font-size: .78rem; padding: .2rem .45rem; background: var(--raised); border-radius: .5rem; }
+.count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: none;
+  color: var(--muted);
+  font-size: .78rem;
+  padding: .2rem 0;
+  background: var(--raised);
+  border-radius: .5rem;
+}
 .paper-list, .saved-section > .empty { border: 1px solid var(--border); border-radius: .85rem; background: var(--surface); }
 .paper-list > li + li { border-top: 1px solid var(--divider); }
 .empty { padding: .7rem 1rem; font-size: .85rem; }
@@ -155,6 +166,8 @@ select {
 .paper-sources { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .35rem; margin-inline-start: auto; }
 .filter-picker { position: relative; }
 .filter-picker summary {
+  box-sizing: border-box;
+  width: 100%;
   min-height: 2rem;
   padding: .3rem .7rem;
   border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
@@ -170,11 +183,11 @@ select {
 .filter-picker summary {
   display: flex;
   align-items: center;
-  gap: .45rem;
   cursor: pointer;
   list-style: none;
 }
 .filter-picker summary::-webkit-details-marker { display: none; }
+.filter-picker summary::after { margin-inline-start: .45rem; }
 .filter-picker summary::after, .caret-select::after {
   content: "";
   border: .23rem solid transparent;
@@ -192,10 +205,30 @@ select {
   pointer-events: none;
 }
 .filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  overflow: hidden;
+  height: 1.25rem;
+  box-sizing: border-box;
   color: var(--muted);
-  background: var(--raised);
-  padding: .08rem .3rem;
+  background: var(--surface);
   border-radius: 1rem;
+  font-size: .75rem;
+  opacity: 0;
+}
+.filter-count[data-visible="true"] {
+  margin-inline-start: .45rem;
+  opacity: 1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .paper-views .count, .filter-count {
+    transition: width 260ms cubic-bezier(.25, .8, .25, 1);
+  }
+  .filter-count {
+    transition-property: width, margin-inline-start, opacity;
+  }
 }
 .filter-options {
   position: absolute;

@@ -62,9 +62,15 @@ function FilterPicker<T extends string>({ label, options, selected, onChange, si
         event.currentTarget.querySelector('summary')?.focus()
       }
     }}>
-      <summary aria-label={currentOption ? `${label}: ${currentOption.name}` : undefined}>
-        {currentOption?.name ?? label}
-        {!single && selected.length > 0 && <span className="filter-count">{selected.length} selected</span>}
+      <summary aria-label={single
+        ? `${label}: ${currentOption?.name ?? selected[0] ?? ''}`
+        : selected.length > 0 ? `${label}: ${selected.length} selected` : label}>
+        {single ? 'Sort' : label}
+        {!single && (
+          <span className="filter-count" aria-hidden="true" style={{
+            width: selected.length ? `${1.25 + (String(selected.length).length - 1) * 0.45}rem` : 0,
+          }} data-visible={selected.length > 0}>{selected.length}</span>
+        )}
       </summary>
       <div className="filter-options" role="group" aria-label={label}>
         {options.map(({ key, name, count, color }) => (
@@ -461,7 +467,9 @@ function App() {
                 onClick={() => selectView(option)}>
                 {option}
                 {option !== 'Suggested' && (
-                  <span className="count">{viewCounts[option]}</span>
+                  <span className="count" style={{
+                    width: `${1.25 + (String(viewCounts[option]).length - 1) * 0.45}rem`,
+                  }}>{viewCounts[option]}</span>
                 )}
               </button>
             ))}
