@@ -1,0 +1,10 @@
+arxiv_categories = ["cs.RO", "cs.LG", "cs.CV"]
+
+[topics]
+"Manipulation" = ["robot manipulation", "robotic manipulation", "dexterous manipulation", "grasping", "pick and place"]
+"Imitation Learning" = ["imitation learning", "behavior cloning", "learning from demonstration", "diffusion policy", "visuomotor policy"]
+"Perception" = ["robot perception", "visual odometry", "simultaneous localization and mapping", "visual servoing"]
+"Planning and Control" = ["motion planning", "trajectory optimization", "whole-body control", "model predictive control"]
+"Locomotion and Navigation" = ["legged locomotion", "bipedal locomotion", "quadrupedal locomotion", "robot navigation", "embodied navigation"]
+"Sim-to-Real" = ["sim-to-real", "simulation-to-real", "domain randomization", "reality gap"]
+"Robot Learning" = ["robot learning", "robot foundation model", "vision-language-action", "robot reinforcement learning"]

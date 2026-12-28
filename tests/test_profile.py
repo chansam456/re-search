@@ -24,7 +24,13 @@ def test_profile_requires_a_topic_table_with_names_and_keywords(tmp_path, conten
         load_topics(path)
 
 
-@pytest.mark.parametrize("contents", [None, "[topics", "[topics]\nRL = []"])
+@pytest.mark.parametrize("contents", [
+    None,
+    "[topics",
+    "[topics]\nRL = []",
+    'arxiv_categories = []\n[topics]\nRL = ["GRPO"]',
+    'arxiv_categories = ["cs.LG OR cat:cs.CL"]\n[topics]\nRL = ["GRPO"]',
+])
 def test_cli_rejects_invalid_profile_before_reading_previous_feed(tmp_path, monkeypatch, capsys, contents):
     profile = tmp_path / "invalid.toml"
     if contents is not None:

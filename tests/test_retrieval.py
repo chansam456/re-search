@@ -155,7 +155,7 @@ def test_empty_refresh_preserves_site(tmp_path, monkeypatch):
 
 def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch):
     profile = tmp_path / "custom.toml"
-    profile.write_text('[topics]\n"Robot study 59" = ["robot manipulation 59"]\n')
+    profile.write_text('arxiv_categories = ["cs.RO"]\n[topics]\n"Robot study 59" = ["robot manipulation 59"]\n')
     path = tmp_path / "feed.json"
     monkeypatch.setattr(sys, "argv", [
         "pipeline", "--bootstrap", "--edition", NOW.date().isoformat(),
@@ -170,6 +170,7 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch)
     feed = read(path, {})
     pool = read(path.with_name(feed["candidateUrl"]), {})
     assert pool["lists"]["arxiv"][0] == "2612.00059"
+    assert set(read(path.with_name("state.json"), {})["checkpoints"]) == {"cs.RO"}
     assert pool["papers"]["2612.00059"]["tags"] == ["Robot study 59"]
     assert pool["papers"]["2612.00000"]["tags"] == []
 

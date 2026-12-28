@@ -89,10 +89,10 @@ def fetch_arxiv() -> bytes:
     return response.content
 
 
-def retrieve(client, now, checkpoints):
+def retrieve(client, now, checkpoints, categories=CATEGORIES):
     result = Result(checkpoint=dict(checkpoints))
     seen = {}
-    for category in CATEGORIES:
+    for category in categories:
         since = now - timedelta(days=7)
         if category in checkpoints:
             since = datetime.fromisoformat(checkpoints[category]) - timedelta(days=1)

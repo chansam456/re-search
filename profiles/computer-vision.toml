@@ -1,0 +1,11 @@
+arxiv_categories = ["cs.CV", "cs.GR"]
+
+[topics]
+"Recognition and Detection" = ["image classification", "object recognition", "object detection", "open-vocabulary detection", "visual recognition"]
+"Segmentation" = ["semantic segmentation", "instance segmentation", "panoptic segmentation", "interactive segmentation"]
+"Video Understanding" = ["object tracking", "action recognition", "video understanding", "optical flow", "temporal action localization"]
+"3D Vision" = ["3D reconstruction", "depth estimation", "structure from motion", "point cloud", "neural radiance fields", "Gaussian splatting"]
+"Image and Video Generation" = ["image generation", "video generation", "image editing", "text-to-image", "text-to-video"]
+"Image Restoration" = ["image restoration", "super-resolution", "image denoising", "image deblurring", "image inpainting"]
+"Vision-Language" = ["vision-language", "visual question answering", "visual grounding", "image captioning", "image-text retrieval"]
+"Visual Representation Learning" = ["visual representation learning", "vision foundation model", "vision transformer", "masked image modeling", "visual self-supervision"]

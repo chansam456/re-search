@@ -1,0 +1,11 @@
+arxiv_categories = ["cs.CL", "cs.IR"]
+
+[topics]
+"Language Modeling" = ["language model", "language models", "language modeling", "language model pretraining", "masked language modeling"]
+"Translation and Multilingual NLP" = ["machine translation", "multilingual NLP", "multilingual language models", "cross-lingual transfer", "low-resource languages"]
+"Information Extraction" = ["information extraction", "named entity recognition", "entity linking", "relation extraction", "event extraction", "coreference resolution"]
+"Retrieval and Question Answering" = ["question answering", "information retrieval", "dense retrieval", "retrieval-augmented generation", "document reranking"]
+"Summarization and Dialogue" = ["summarization", "text generation", "dialogue systems", "conversational agents", "discourse modeling"]
+"Reasoning and Tool Use" = ["language model reasoning", "chain-of-thought", "mathematical reasoning", "tool use", "function calling"]
+"Post-Training and Evaluation" = ["instruction tuning", "preference optimization", "reinforcement learning from human feedback", "language model evaluation", "hallucination", "factuality"]
+"Linguistics and Text Classification" = ["dependency parsing", "syntactic parsing", "morphological analysis", "semantic parsing", "natural language inference", "sentiment analysis", "text classification"]

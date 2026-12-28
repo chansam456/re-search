@@ -10,7 +10,7 @@ from pipeline.config import CATEGORIES, POOL_LIMIT, SETTINGS, VENUES
 from pipeline.rank import match_topics
 
 
-def shortlist(papers, bucket, edition):
+def shortlist(papers, bucket, edition, arxiv_categories=CATEGORIES):
     def priority(p):
         return (-len(p["tags"]), p["id"])
 
@@ -20,7 +20,7 @@ def shortlist(papers, bucket, edition):
             evidence = next(e for e in paper["evidence"] if e["source"] == "arxiv")
             return (evidence["firstSeen"] != edition, -len(paper["tags"]))
         papers.sort(key=arxiv_priority)
-        groups = [[p for p in papers if category in p.get("categories", [])] for category in CATEGORIES]
+        groups = [[p for p in papers if category in p.get("categories", [])] for category in arxiv_categories]
         ordered = [p for row in zip_longest(*groups) for p in row if p] + papers
     elif bucket == "conference":
         papers = sorted(papers, key=priority)
@@ -39,7 +39,7 @@ def shortlist(papers, bucket, edition):
     return list(dict.fromkeys(p["id"] for p in ordered))[:POOL_LIMIT]
 
 
-def build_pool(merged, excluded, now, topics: dict[str, list[str]]):
+def build_pool(merged, excluded, now, topics: dict[str, list[str]], arxiv_categories=CATEGORIES):
     groups = {source: [] for source in SETTINGS["weights"]}
     for paper in merged.values():
         if paper["id"] in excluded:
@@ -47,7 +47,8 @@ def build_pool(merged, excluded, now, topics: dict[str, list[str]]):
         paper["tags"] = match_topics(paper, topics)
         for source in {e["source"] for e in paper["evidence"]}:
             groups[source].append(paper)
-    lists = {name: shortlist(group, name, now.date().isoformat()) for name, group in groups.items()}
+    lists = {name: shortlist(group, name, now.date().isoformat(), arxiv_categories)
+             for name, group in groups.items()}
     papers = {}
     for source, ids in lists.items():
         fusion = max([merged[i].get("fusion", 0) for i in ids] + [0]) or 1

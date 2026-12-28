@@ -11,11 +11,11 @@ import httpx
 
 from pipeline.affiliations import enrich_affiliations
 from pipeline.citations import enrich_citations
-from pipeline.config import HISTORY_DAYS, SCHEDULE, SETTINGS, VENUES
+from pipeline.config import CATEGORIES, HISTORY_DAYS, SCHEDULE, SETTINGS, VENUES
 from pipeline.embeddings import enrich_embeddings
 from pipeline.merge import merge_candidates
 from pipeline.models import Result
-from pipeline.profile import DEFAULT_PROFILE, load_topics
+from pipeline.profile import DEFAULT_PROFILE, load_profile
 from pipeline.evaluate import compare
 from pipeline.select import build_pool, score_seeds, select_edition
 from pipeline.sources import arxiv, conferences, semantic_scholar
@@ -31,9 +31,9 @@ def edition_time(now, override=None):
     return scheduled
 
 
-def collect(client, now, cache, state, baseline=False):
+def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORIES):
     sources = {
-        "arxiv": lambda: arxiv.retrieve(client, now, state.get("checkpoints", {})),
+        "arxiv": lambda: arxiv.retrieve(client, now, state.get("checkpoints", {}), arxiv_categories),
         "scholar": lambda: semantic_scholar.retrieve(client, now, cache, baseline),
         "conference": lambda: conferences.retrieve(client, now, cache),
     }
@@ -68,6 +68,8 @@ def collect(client, now, cache, state, baseline=False):
             ids = {p["id"] for p in rows}
             cutoff = (now - timedelta(days=30 if name == "arxiv" else 7)).date().isoformat()
             for old in previous:
+                if name == "arxiv" and not any(c in arxiv_categories for c in old.get("categories", [])):
+                    continue
                 if old["id"] not in ids and old["evidence"][0]["firstSeen"] >= cutoff:
                     old.pop("signals", None)
                     old.pop("curated", None)
@@ -92,7 +94,8 @@ def collect(client, now, cache, state, baseline=False):
     return records, statuses, seeds
 
 
-def publish(output, now, previous, state, cache, client, baseline=False, *, topics: dict[str, list[str]]):
+def publish(output, now, previous, state, cache, client, baseline=False, *,
+            topics: dict[str, list[str]], arxiv_categories=CATEGORIES):
     edition = now.date().isoformat()
     print(f"Building edition {edition}", flush=True)
     identities = state.setdefault("identities", {})
@@ -103,7 +106,7 @@ def publish(output, now, previous, state, cache, client, baseline=False, *, topi
         state["history"] = {previous["generatedAt"][:10]: [p["id"] for p in legacy]}
     cutoff = (now - timedelta(days=HISTORY_DAYS)).date().isoformat()
     history = {day: ids for day, ids in state.get("history", {}).items() if cutoff <= day < edition}
-    records, statuses, seeds = collect(client, now, cache, state, baseline)
+    records, statuses, seeds = collect(client, now, cache, state, baseline, arxiv_categories)
     print(f"Merging and shortlisting {len(records)} retrieved records", flush=True)
     merge_candidates(seeds, identities)
     merged = merge_candidates(records, identities)
@@ -116,7 +119,7 @@ def publish(output, now, previous, state, cache, client, baseline=False, *, topi
     aliases = identities["aliases"]
     excluded = {aliases.get(i, i) for ids in history.values() for i in ids}
     excluded.update(aliases.get(s["id"], s["id"]) for s in seeds)
-    pool = build_pool(merged, excluded, now, topics)
+    pool = build_pool(merged, excluded, now, topics, arxiv_categories)
     candidates = list(pool["papers"].values())
     if not candidates:
         raise RuntimeError("No eligible papers. Keeping the previous deployment.")
@@ -206,11 +209,11 @@ def main():
     parser.add_argument("--edition")
     parser.add_argument("--cache", type=Path, default=Path(".local/retrieval"))
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE,
-                        help="TOML topic profile (default: profiles/default.toml)")
+                        help="TOML topic and arXiv category profile (default: profiles/default.toml)")
     parser.add_argument("--baseline", action="store_true", help="Run a fixed-seed comparison outside the site")
     args = parser.parse_args()
     try:
-        topics = load_topics(args.profile)
+        topics, arxiv_categories = load_profile(args.profile)
     except (OSError, ValueError) as error:
         parser.error(f"invalid --profile {args.profile}: {error}")
     now = edition_time(datetime.now(timezone.utc), args.edition)
@@ -237,7 +240,8 @@ def main():
                      ignore=lambda path, names: {"scholar-pool.json"})
         args.cache = baseline_cache
     with httpx.Client(timeout=30, follow_redirects=True) as http:
-        publish(args.out, now, previous, state, args.cache, Client(http), args.baseline, topics=topics)
+        publish(args.out, now, previous, state, args.cache, Client(http), args.baseline,
+                topics=topics, arxiv_categories=arxiv_categories)
     if args.baseline:
         compare(published_path, args.out, Path(".local/comparison.json"))
 

@@ -1,0 +1,13 @@
+arxiv_categories = [
+    "astro-ph.CO", "astro-ph.EP", "astro-ph.GA", "astro-ph.HE",
+    "astro-ph.IM", "astro-ph.SR", "gr-qc",
+]
+
+[topics]
+"Cosmology" = ["cosmology", "dark matter", "dark energy", "cosmic microwave background", "large-scale structure"]
+"Exoplanets" = ["exoplanet", "planet formation", "protoplanetary disk", "planetary atmosphere", "transit spectroscopy"]
+"Galaxies" = ["galaxy formation", "galaxy evolution", "galaxy cluster", "galactic dynamics", "active galactic nucleus", "active galactic nuclei"]
+"Stars and the Sun" = ["stellar evolution", "star formation", "stellar population", "solar flare", "helioseismology"]
+"High-Energy Astrophysics" = ["black hole", "neutron star", "gamma-ray burst", "supernova", "accretion disk"]
+"Gravitational Waves" = ["gravitational wave", "compact binary", "binary merger", "gravitational-wave detector"]
+"Astronomical Instrumentation" = ["adaptive optics", "radio interferometry", "astronomical survey", "astronomical instrumentation"]
