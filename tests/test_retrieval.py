@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+import sys
 
 import httpx
 import pytest
@@ -8,10 +9,12 @@ import pytest
 from pipeline import __main__ as refresh
 from pipeline.config import CATEGORIES
 from pipeline.merge import merge_candidates
+from pipeline.profile import DEFAULT_PROFILE, load_topics
 from pipeline.sources import arxiv, conferences, cvpr, openreview, pmlr, semantic_scholar
 from pipeline.sources.common import read
 
 NOW = datetime(2026, 12, 24, 14, 17, tzinfo=timezone.utc)
+TOPICS = load_topics(DEFAULT_PROFILE)
 
 
 def test_schedule_and_dropout():
@@ -121,7 +124,7 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch):
     cache = tmp_path / "cache"
 
     def run(previous, state):
-        feed = refresh.publish(path, client.now, previous, state, cache, client)
+        feed = refresh.publish(path, client.now, previous, state, cache, client, topics=TOPICS)
         assert feed["counts"] == {"arxiv": 10, "scholar": 10, "conference": 10}
         assert len(feed["archives"]) == 4
         assert len({p["id"] for p in feed["items"]}) == 30
@@ -146,8 +149,29 @@ def test_empty_refresh_preserves_site(tmp_path, monkeypatch):
     path.write_text("previous")
     monkeypatch.setattr(refresh, "collect", lambda *args: ([], {}, []))
     with pytest.raises(RuntimeError):
-        refresh.publish(path, NOW, {}, {}, tmp_path, None)
+        refresh.publish(path, NOW, {}, {}, tmp_path, None, topics=TOPICS)
     assert path.read_text() == "previous"
+
+
+def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch):
+    profile = tmp_path / "custom.toml"
+    profile.write_text('[topics]\n"Robot study 59" = ["robot manipulation 59"]\n')
+    path = tmp_path / "feed.json"
+    monkeypatch.setattr(sys, "argv", [
+        "pipeline", "--bootstrap", "--edition", NOW.date().isoformat(),
+        "--profile", str(profile), "--out", str(path), "--cache", str(tmp_path / "cache"),
+    ])
+    monkeypatch.setattr(refresh, "Client", lambda http: FixtureClient())
+    for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
+        monkeypatch.setattr(refresh, name, lambda *args: None)
+
+    refresh.main()
+
+    feed = read(path, {})
+    pool = read(path.with_name(feed["candidateUrl"]), {})
+    assert pool["lists"]["arxiv"][0] == "2612.00059"
+    assert pool["papers"]["2612.00059"]["tags"] == ["Robot study 59"]
+    assert pool["papers"]["2612.00000"]["tags"] == []
 
 
 def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch):
@@ -159,8 +183,8 @@ def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch):
         monkeypatch.setattr(refresh, name, lambda *args: None)
     path = tmp_path / "default/feed.json"
     baseline = tmp_path / "fixed/feed.json"
-    refresh.publish(path, NOW, {}, {}, tmp_path / "cache", client)
-    refresh.publish(baseline, NOW, {}, {}, tmp_path / "fixed-cache", client, baseline=True)
+    refresh.publish(path, NOW, {}, {}, tmp_path / "cache", client, topics=TOPICS)
+    refresh.publish(baseline, NOW, {}, {}, tmp_path / "fixed-cache", client, baseline=True, topics=TOPICS)
     assert [len(sample) for sample in client.samples] == [6, 6, 6, 12, 12, 12]
     output = tmp_path / "review.json"
     compare(path, baseline, output)
@@ -169,7 +193,9 @@ def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch):
         monkeypatch.setattr(source, "retrieve", lambda *args: Result(errors=["offline"]))
     previous = read(path, {})
     state = read(path.with_name("state.json"), {})
-    feed = refresh.publish(path, NOW + timedelta(days=4), previous, state, tmp_path / "empty", client)
+    feed = refresh.publish(
+        path, NOW + timedelta(days=4), previous, state, tmp_path / "empty", client, topics=TOPICS,
+    )
     assert set(feed["sourceStatus"].values()) == {"cached"}
     assert len(feed["items"]) == 30
     assert not feed["archives"]

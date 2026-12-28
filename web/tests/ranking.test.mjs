@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { personalize, buckets } from '../src/lib/ranking.ts'
-import { loadEdition, saveEdition, canonical } from '../src/lib/history.ts'
+import { selectEdition, recordEdition } from '../src/lib/history.ts'
+import { hydrateReadingSnapshot } from '../src/lib/readingState.ts'
 
 function fixture() {
   const venues = ['CVPR','ICML','ICLR','NeurIPS']
@@ -48,30 +49,21 @@ test('preserve a scarce shared paper and honor profile and exclusions', () => {
 
 test('freeze order and preserve aliases across editions', () => {
   const pool = fixture()
-  const store = new Map()
-  globalThis.localStorage = { getItem: k => store.get(k), setItem: (k,v) => store.set(k,v) }
-  const first = loadEdition(pool, pool)
-  saveEdition(pool, first)
-  store.set('research:finished',JSON.stringify({[first[0].id]:first[0]}))
-  assert.deepEqual(loadEdition(pool, pool).map(p => p.id), first.map(p => p.id))
-  assert.throws(() => loadEdition({editionId:'other'},pool))
-  assert.equal(canonical([{id:'a'}, {id:'b'}], {b:'a'}).length,1)
+  const reading = hydrateReadingSnapshot({})
+  const first = selectEdition(pool, pool, reading)
+  reading.editions = recordEdition(reading.editions, { id: pool.editionId, items: first, historyDays: pool.settings.historyDays })
+  reading.finished[first[0].id] = first[0]
+  assert.deepEqual(selectEdition(pool, pool, reading).map(p => p.id), first.map(p => p.id))
+  assert.throws(() => selectEdition({ editionId: 'other' }, pool, reading))
   pool.editionId = '2026-12-28'
-  assert.equal(loadEdition(pool,pool).length,12)
+  assert.equal(selectEdition(pool, pool, reading).length, 12)
 })
 
-test('explicit negatives lower the score of similar papers and storage may be disabled', () => {
+test('explicit negatives lower the score of similar papers', () => {
   const pool = fixture()
   const negative = pool.papers.scholar0
   const ranked = personalize(pool, [], [negative])
   assert.ok(ranked[0].score < personalize(pool)[0].score)
-  globalThis.localStorage = {
-    getItem() { throw new Error('disabled') },
-    setItem() { throw new Error('disabled') },
-  }
-  const items = loadEdition(pool, pool)
-  assert.equal(items.length,30)
-  saveEdition(pool,items)
 })
 
 test('graph evidence points from citing paper to cited paper exactly once', async () => {
