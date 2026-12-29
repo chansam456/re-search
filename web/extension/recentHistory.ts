@@ -4,6 +4,7 @@ import type { FirefoxBrowser, FirefoxPermissions, FirefoxStorage, HistoryRemoval
 
 const recentDaysKey = 'research:recent-days'
 const historyPermission = { permissions: ['history'] }
+const metadataPermission = { origins: ['https://export.arxiv.org/*'] }
 
 export function createRecentDaysPreference(storage: FirefoxStorage) {
   const parse = (value: unknown) => isRecentDays(value) ? value : DEFAULT_RECENT_DAYS
@@ -32,6 +33,8 @@ export function createFirefoxRecentHistory(browser: FirefoxBrowser): RecentHisto
   return {
     hasPermission: () => permissions.contains(historyPermission),
     requestPermission: () => permissions.request(historyPermission),
+    hasMetadataPermission: () => permissions.contains(metadataPermission),
+    requestMetadataPermission: () => permissions.request(metadataPermission),
     getDays: days.load,
     async search(query) {
       if (!browser.history) throw new Error('Firefox history is unavailable.')
@@ -39,7 +42,7 @@ export function createFirefoxRecentHistory(browser: FirefoxBrowser): RecentHisto
     },
     subscribe(onChange) {
       const onPermissionChange = (changed: FirefoxPermissions) => {
-        if (changed.permissions?.includes('history')) onChange()
+        if (changed.permissions?.includes('history') || changed.origins?.includes(metadataPermission.origins[0])) onChange()
       }
       const unsubscribeDays = days.subscribe(onChange)
       permissions.onAdded.addListener(onPermissionChange)

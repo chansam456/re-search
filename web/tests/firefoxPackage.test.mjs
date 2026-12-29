@@ -22,6 +22,7 @@ test('Firefox packages the new tab and options page without copying the publishe
     assert.deepEqual(manifest.permissions, ['storage'])
     assert.deepEqual(manifest.optional_permissions, ['history'])
     assert.deepEqual(manifest.host_permissions, ['https://chansam456.github.io/*'])
+    assert.deepEqual(manifest.optional_host_permissions, ['https://export.arxiv.org/*'])
     assert.ok(manifest.browser_specific_settings.gecko.id)
     assert.equal(manifest.chrome_url_overrides.newtab, 'index.html')
     assert.deepEqual(manifest.background, { scripts: ['background.js'], type: 'module' })

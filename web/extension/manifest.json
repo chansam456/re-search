@@ -21,6 +21,7 @@
   "permissions": ["storage"],
   "optional_permissions": ["history"],
   "host_permissions": ["https://chansam456.github.io/*"],
+  "optional_host_permissions": ["https://export.arxiv.org/*"],
   "browser_specific_settings": {
     "gecko": {
       "id": "re-search@chansam456.github.io",

@@ -8,6 +8,8 @@ type HistoryQuery = { text: string; startTime: number; endTime: number; maxResul
 export type RecentHistory = {
   hasPermission(): Promise<boolean>
   requestPermission(): Promise<boolean>
+  hasMetadataPermission(): Promise<boolean>
+  requestMetadataPermission(): Promise<boolean>
   getDays(): Promise<number>
   search(query: HistoryQuery): Promise<HistoryItem[]>
   subscribe(onChange: () => void): () => void
@@ -19,6 +21,71 @@ export type RecentEntry = {
   lastVisitedAt: number
   lastVisitedUrl: string
   title?: string
+  authors?: string[]
+}
+
+const arxivMetadata = new Map<string, { title: string; authors: string[] }>()
+const atomNamespace = 'http://www.w3.org/2005/Atom'
+let nextRequestAt = 0
+
+function waitForNextRequest(signal: AbortSignal) {
+  const delay = Math.max(0, nextRequestAt - Date.now())
+  if (!delay) return Promise.resolve()
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    const timer = globalThis.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, delay)
+    function onAbort() {
+      globalThis.clearTimeout(timer)
+      reject(signal.reason)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+export async function resolveRecentMetadata(entries: RecentEntry[], signal: AbortSignal): Promise<{
+  entries: RecentEntry[]
+  complete: boolean
+}> {
+  const missing = [...new Set(entries.filter(entry => !entry.title && !arxivMetadata.has(entry.arxivId))
+    .map(entry => entry.arxivId))]
+  for (let offset = 0; offset < missing.length; offset += 100) {
+    await waitForNextRequest(signal)
+    signal.throwIfAborted()
+    nextRequestAt = Date.now() + 3000
+    const ids = missing.slice(offset, offset + 100)
+    const url = new URL('https://export.arxiv.org/api/query')
+    url.searchParams.set('id_list', ids.join(','))
+    url.searchParams.set('max_results', String(ids.length))
+    let document: Document
+    try {
+      const response = await fetch(url, { signal })
+      if (!response.ok) break
+      document = new DOMParser().parseFromString(await response.text(), 'application/xml')
+      if (document.querySelector('parsererror')) break
+    } catch {
+      signal.throwIfAborted()
+      break
+    }
+    for (const item of document.getElementsByTagNameNS(atomNamespace, 'entry')) {
+      const idUrl = item.getElementsByTagNameNS(atomNamespace, 'id')[0]?.textContent?.trim()
+      const id = idUrl && arxivPaperId(idUrl)
+      const title = item.getElementsByTagNameNS(atomNamespace, 'title')[0]?.textContent?.replace(/\s+/g, ' ').trim()
+      if (!id || !ids.includes(id) || !title) continue
+      const authors = [...item.getElementsByTagNameNS(atomNamespace, 'author')]
+        .map(author => author.getElementsByTagNameNS(atomNamespace, 'name')[0]?.textContent?.trim())
+        .filter((name): name is string => Boolean(name))
+      arxivMetadata.set(id, { title, authors })
+    }
+  }
+  signal.throwIfAborted()
+  const resolved = entries.map(entry => {
+    const found = arxivMetadata.get(entry.arxivId)
+    return !entry.title && found ? { ...entry, title: found.title, authors: found.authors } : entry
+  })
+  return { entries: resolved, complete: resolved.every(entry => Boolean(entry.title)) }
 }
 
 export function isRecentDays(value: unknown): value is number {

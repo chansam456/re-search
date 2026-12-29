@@ -84,7 +84,7 @@ function FilterPicker<T extends string>({ label, options, selected, onChange, si
       <div className="filter-options" role="group" aria-label={label}>
         {options.map(({ key, name, count, color }) => (
           <label key={key} onMouseDown={event => {
-            // Keep focus in the picker until the label forwards its click to the checkbox.
+            // Prevent the label from closing the picker before it clicks the input.
             if (!(event.target instanceof HTMLInputElement)) event.preventDefault()
           }}>
             <input type={single ? 'radio' : 'checkbox'} name={groupId} checked={selected.includes(key)}
@@ -165,9 +165,10 @@ function PaperCard({ paper, actions, openedAt, departing }: {
   )
 }
 
-function RecentPapers({ history, state, retry, papers, search, clearSearch, onOpenPreferences, actions }: {
+function RecentPapers({ history, state, metadataStatus, retry, papers, search, clearSearch, onOpenPreferences, actions }: {
   history: RecentHistory
   state: ReturnType<typeof useRecentHistory>['state']
+  metadataStatus: ReturnType<typeof useRecentHistory>['metadataStatus']
   retry: () => void
   papers: Paper[]
   search: string
@@ -177,6 +178,8 @@ function RecentPapers({ history, state, retry, papers, search, clearSearch, onOp
 }) {
   const [requesting, setRequesting] = useState(false)
   const [requestError, setRequestError] = useState('')
+  const [requestingMetadata, setRequestingMetadata] = useState(false)
+  const [metadataError, setMetadataError] = useState('')
 
   async function enableRecent() {
     setRequesting(true)
@@ -187,6 +190,18 @@ function RecentPapers({ history, state, retry, papers, search, clearSearch, onOp
       setRequestError(error instanceof Error ? error.message : String(error))
     } finally {
       setRequesting(false)
+    }
+  }
+
+  async function enableMetadata() {
+    setRequestingMetadata(true)
+    setMetadataError('')
+    try {
+      if (await history.requestMetadataPermission()) retry()
+    } catch (error) {
+      setMetadataError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setRequestingMetadata(false)
     }
   }
 
@@ -224,13 +239,15 @@ function RecentPapers({ history, state, retry, papers, search, clearSearch, onOp
   }
   const rows = state.entries.map(entry => {
     const known = metadata.get(entry.arxivId)
-    const paper: Paper = known ?? {
-      id: `arxiv:${entry.arxivId}`,
-      title: entry.title || entry.arxivId,
-      authors: [],
-      url: `https://arxiv.org/abs/${entry.arxivId}`,
-      bucket: 'arxiv',
-    }
+    const paper: Paper = known?.title === entry.arxivId && entry.title
+      ? { ...known, title: entry.title, authors: known.authors.length ? known.authors : entry.authors ?? [] }
+      : known ?? {
+        id: `arxiv:${entry.arxivId}`,
+        title: entry.title || entry.arxivId,
+        authors: entry.authors ?? [],
+        url: `https://arxiv.org/abs/${entry.arxivId}`,
+        bucket: 'arxiv',
+      }
     return { entry, paper }
   }).filter(({ entry, paper }) =>
     [paper.title, entry.arxivId, ...paper.authors].some(field => field.toLowerCase().includes(search)))
@@ -239,11 +256,30 @@ function RecentPapers({ history, state, retry, papers, search, clearSearch, onOp
     <p className="empty">No matching papers. <button className="text-button" onClick={clearSearch}>Clear search</button></p>
   )
   return (
-    <ul className="paper-list">
-      {rows.map(({ entry, paper }) => (
-        <PaperCard key={entry.arxivId} paper={paper} openedAt={entry.lastVisitedAt} actions={actions(paper)} />
-      ))}
-    </ul>
+    <>
+      {metadataStatus === 'permission' && (
+        <aside className="recent-title-notice" aria-labelledby="recent-title-notice-heading">
+          <span className="source-chip" data-source="arxiv" aria-hidden="true">arXiv</span>
+          <div className="recent-title-notice-copy">
+            <h2 id="recent-title-notice-heading">Show paper titles</h2>
+            <p>Allow arXiv access to replace paper IDs with their titles.</p>
+          </div>
+          <button className="theme-button recent-permission-button" type="button" disabled={requestingMetadata}
+            onClick={() => void enableMetadata()}>
+            {requestingMetadata ? 'Requesting access…' : 'Enable paper titles'}
+          </button>
+        </aside>
+      )}
+      {metadataError && <p className="empty" role="alert">Firefox could not request arXiv access. {metadataError}</p>}
+      {metadataStatus === 'error' && (
+        <p className="empty" role="status">Some paper titles are still missing. <button className="text-button" type="button" onClick={retry}>Try again</button></p>
+      )}
+      <ul className="paper-list">
+        {rows.map(({ entry, paper }) => (
+          <PaperCard key={entry.arxivId} paper={paper} openedAt={entry.lastVisitedAt} actions={actions(paper)} />
+        ))}
+      </ul>
+    </>
   )
 }
 
@@ -453,7 +489,6 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
   })
 
   const activeIds = new Set(activePapers.map(paper => paper.id))
-  // Membership updates immediately. Only the originating tab retains a visual copy.
   const displayedPapers = [...activePapers]
   for (const { paper, index } of departures.toSorted((a, b) => a.index - b.index)) {
     if (!activeIds.has(paper.id) && matchesFilters(paper)) displayedPapers.splice(index, 0, paper)
@@ -565,7 +600,8 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
         </div>
 
         {view === 'Recent' && recentHistory && <section className="saved-section" aria-label="Recent arXiv papers">
-          <RecentPapers history={recentHistory} state={recent.state} retry={recent.retry} search={search}
+          <RecentPapers history={recentHistory} state={recent.state} metadataStatus={recent.metadataStatus}
+            retry={recent.retry} search={search}
             clearSearch={() => setQuery('')}
             onOpenPreferences={openPreferences && showPreferences}
             actions={paper => paperActions(paper, true)}

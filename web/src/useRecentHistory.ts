@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react'
-import { DAY_MS, loadRecentEntries } from './lib/recentHistory.ts'
+import { DAY_MS, loadRecentEntries, resolveRecentMetadata } from './lib/recentHistory.ts'
 import type { RecentEntry, RecentHistory } from './lib/recentHistory.ts'
 
 type RecentState =
@@ -8,6 +8,7 @@ type RecentState =
 
 export function useRecentHistory(history: RecentHistory | undefined, selected: boolean) {
   const [state, setState] = useState<RecentState>({ status: 'checking' })
+  const [metadataStatus, setMetadataStatus] = useState<'loading' | 'permission' | 'ready' | 'error'>('loading')
   const [attempt, nextAttempt] = useReducer((value: number) => value + 1, 0)
 
   useEffect(() => {
@@ -23,6 +24,7 @@ export function useRecentHistory(history: RecentHistory | undefined, selected: b
     }
 
     function showEntries(entries: RecentEntry[], days: number) {
+      window.clearTimeout(expiry)
       const now = Date.now()
       const visible = entries.filter(entry => entry.lastVisitedAt + days * DAY_MS > now)
       setState({ status: 'ready', days, entries: visible })
@@ -49,7 +51,27 @@ export function useRecentHistory(history: RecentHistory | undefined, selected: b
         stopRemovals ??= source.subscribeRemovals(() => void refresh())
         const days = await source.getDays()
         const entries = await loadRecentEntries(source, days, Date.now(), signal)
-        if (!signal.aborted) showEntries(entries, days)
+        if (signal.aborted) return
+        showEntries(entries, days)
+        if (!entries.some(entry => !entry.title)) {
+          setMetadataStatus('ready')
+          return
+        }
+        try {
+          if (!await source.hasMetadataPermission()) {
+            if (!signal.aborted) setMetadataStatus('permission')
+            return
+          }
+          if (signal.aborted) return
+          setMetadataStatus('loading')
+          const resolved = await resolveRecentMetadata(entries, signal)
+          if (!signal.aborted) {
+            showEntries(resolved.entries, days)
+            setMetadataStatus(resolved.complete ? 'ready' : 'error')
+          }
+        } catch {
+          if (!signal.aborted) setMetadataStatus('error')
+        }
       } catch {
         if (!signal.aborted) setState({ status: 'error' })
       }
@@ -77,5 +99,5 @@ export function useRecentHistory(history: RecentHistory | undefined, selected: b
     nextAttempt()
   }
 
-  return { state, retry }
+  return { state, metadataStatus, retry }
 }
