@@ -1,10 +1,12 @@
 from datetime import date
 from html.parser import HTMLParser
+import re
 from urllib.parse import urljoin, urlparse
 
 import httpx
 
 from pipeline.config import VENUES
+from pipeline.merge import normalize
 from pipeline.models import Result
 from pipeline.sources.common import read, save
 
@@ -141,3 +143,38 @@ def add_abstracts(client, candidates, cache):
                 follows_heading = text.casefold() == "abstract"
         paper["summary"] = abstracts.get(url, "")
     save(path, abstracts)
+
+
+def add_arxiv_ids(client, papers, cache):
+    path = cache / "neurips-arxiv.json"
+    known = read(path, {})
+    for paper in papers:
+        if not any(venue["name"] == "NeurIPS" for venue in paper.get("venues", [])):
+            continue
+        if paper["externalIds"].get("arxiv"):
+            continue
+        url = paper["url"]
+        identifier = known.get(url)
+        if not identifier:
+            try:
+                row = client.request(
+                    "https://api.semanticscholar.org/graph/v1/paper/search/match",
+                    params={"query": paper["title"], "fields": "title,authors,externalIds"},
+                ).json()
+            except (httpx.HTTPError, ValueError, TypeError):
+                continue
+            if not isinstance(row, dict):
+                continue
+            authors = row.get("authors") or []
+            identifier = (row.get("externalIds") or {}).get("ArXiv")
+            if (normalize(row.get("title") or "") != normalize(paper["title"])
+                    or not isinstance(authors, list) or not authors or not isinstance(authors[0], dict)
+                    or not paper["authors"]
+                    or normalize(authors[0].get("name") or "") != normalize(paper["authors"][0])):
+                continue
+            if not isinstance(identifier, str) or not re.fullmatch(
+                    r"(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})(?:v\d+)?", identifier, re.I):
+                continue
+            known[url] = identifier
+        paper["externalIds"]["arxiv"] = identifier
+    save(path, known)

@@ -115,6 +115,29 @@ def test_adapters():
     assert len(openreview.fetch(client, 2026, "ICLR")) == 100
 
 
+def test_neurips_arxiv_link_requires_matching_title_and_author(tmp_path):
+    class MatchClient:
+        def request(self, url, **kwargs):
+            title = kwargs["params"]["query"]
+            author = "Lin" if title == "Matching paper" else "Someone else"
+            matched_title = "Different paper" if title == "Different title" else title
+            return httpx.Response(200, json={"title": matched_title, "authors": [{"name": author}],
+                                             "externalIds": {"ArXiv": "2501.01234"}})
+
+    papers = [
+        conferences.entry("NeurIPS", 2025, "Matching paper", ["Lin", "Lee"],
+                          "https://proceedings.neurips.cc/paper/match"),
+        conferences.entry("NeurIPS", 2025, "Different author", ["Lee"],
+                          "https://proceedings.neurips.cc/paper/other"),
+        conferences.entry("NeurIPS", 2025, "Different title", ["Someone else"],
+                          "https://proceedings.neurips.cc/paper/title"),
+    ]
+    conferences.add_arxiv_ids(MatchClient(), papers, tmp_path)
+    assert papers[0]["externalIds"]["arxiv"] == "2501.01234"
+    assert papers[1]["externalIds"] == {}
+    assert papers[2]["externalIds"] == {}
+
+
 def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch):
     client = FixtureClient()
     monkeypatch.setattr(refresh, "enrich_embeddings", lambda *args: None)

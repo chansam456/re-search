@@ -245,6 +245,7 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
   function paperActions(paper: Paper) {
     const isSaved = savedIds.has(paper.id)
     const isRead = Object.hasOwn(finished, paper.id)
+    const arxivId = paper.externalIds?.arxiv
     return (
       <div className="paper-actions">
         <button className="paper-control" type="button" disabled={!snapshot} aria-pressed={isSaved}
@@ -262,6 +263,12 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
             onClick={() => setAbstractPaper(paper)}>Abstract</button>
         )}
         <a href={paper.url} target="_blank" rel="noreferrer">Source <span aria-hidden="true">↗</span></a>
+        {paper.bucket !== 'arxiv' && arxivId &&
+          /^(?:\d{4}\.\d{4,5}|[a-z.-]+\/\d{7})(?:v\d+)?$/i.test(arxivId) && (
+            <a href={`https://arxiv.org/abs/${arxivId}`} target="_blank" rel="noreferrer">
+              arXiv <span aria-hidden="true">↗</span>
+            </a>
+          )}
         {paper.pdfUrl && (
           <a href={paper.pdfUrl} target="_blank" rel="noreferrer">PDF <span aria-hidden="true">↗</span></a>
         )}

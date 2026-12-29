@@ -135,6 +135,9 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
     print("Ranking candidates and filling source quotas", flush=True)
     items = select_edition(pool)
     if not baseline:
+        conferences.add_arxiv_ids(client, items, cache)
+        for item in items:
+            pool["papers"][item["id"]]["externalIds"] = item["externalIds"]
         print(f"Checking author affiliations for {len(items)} selected papers", flush=True)
         enrich_affiliations(items, old_items)
         print(f"Checking citations for {len(candidates)} candidates", flush=True)
