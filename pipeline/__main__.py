@@ -136,8 +136,16 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
     items = select_edition(pool)
     if not baseline:
         conferences.add_arxiv_ids(client, items, cache)
+        arxiv.enrich_authors(client, items)
         for item in items:
-            pool["papers"][item["id"]]["externalIds"] = item["externalIds"]
+            original = pool["papers"][item["id"]]
+            original["externalIds"] = item["externalIds"]
+            original["authors"] = item["authors"]
+            for field in ("authorAffiliations", "affiliationsAttemptedAt"):
+                if field in item:
+                    original[field] = item[field]
+                else:
+                    original.pop(field, None)
         print(f"Checking author affiliations for {len(items)} selected papers", flush=True)
         enrich_affiliations(items, old_items)
         print(f"Checking citations for {len(candidates)} candidates", flush=True)

@@ -54,6 +54,11 @@ class FixtureClient:
     def request(self, url, **kwargs):
         params = kwargs.get("params", {})
         if "export.arxiv" in url:
+            if "id_list" in params:
+                return httpx.Response(200, text='''<feed xmlns="http://www.w3.org/2005/Atom">
+                    <entry><id>https://arxiv.org/abs/2601.09999v2</id><title>shared</title>
+                    <summary>Study</summary><published>2026-01-01T00:00:00Z</published>
+                    <author><name>Arxiv Author</name></author></entry></feed>''')
             category = params["search_query"][4:]
             if category == "cs.MA":
                 raise httpx.ReadTimeout("offline")
@@ -101,7 +106,8 @@ class FixtureClient:
 
     @staticmethod
     def record(key):
-        return {"paperId": key, "title": key, "abstract": "Learning", "authors": [{"name": "Bo"}]}
+        return {"paperId": key, "title": key, "abstract": "Learning", "authors": [{"name": "Bo"}],
+                "externalIds": {"ArXiv": "2601.09999"} if key == "shared" else {}}
 
 
 def test_adapters():
@@ -138,6 +144,44 @@ def test_neurips_arxiv_link_requires_matching_title_and_author(tmp_path):
     assert papers[2]["externalIds"] == {}
 
 
+def test_arxiv_authors_replace_stale_names_only_for_matching_records():
+    class AtomClient:
+        def request(self, url, **kwargs):
+            assert kwargs["params"]["id_list"] == "2501.00001,2501.00002,2501.00003"
+            return httpx.Response(200, text='''<feed xmlns="http://www.w3.org/2005/Atom">
+                <entry><id>https://arxiv.org/abs/2501.00001v2</id><title>Matching paper</title>
+                <summary>Summary</summary><published>2025-01-01T00:00:00Z</published>
+                <author><name>New Author</name></author></entry>
+                <entry><id>https://arxiv.org/abs/2501.00002v1</id><title>Another paper</title>
+                <summary>Summary</summary><published>2025-01-01T00:00:00Z</published>
+                <author><name>Wrong Match</name></author></entry></feed>''')
+
+    papers = [
+        {"id": "one", "bucket": "conference", "title": "Matching paper", "authors": ["Old Author"],
+         "externalIds": {"arxiv": "2501.00001"}, "authorAffiliations": [["Old University"]],
+         "affiliationsAttemptedAt": "2025-01-01T00:00:00Z"},
+        {"id": "two", "bucket": "scholar", "title": "Different paper", "authors": ["Source Author"],
+         "externalIds": {"arxiv": "2501.00002"}},
+        {"id": "three", "bucket": "conference", "title": "Missing paper", "authors": ["Source Author"],
+         "externalIds": {"arxiv": "2501.00003"}},
+    ]
+    arxiv.enrich_authors(AtomClient(), papers)
+    assert papers[0]["authors"] == ["New Author"]
+    assert "authorAffiliations" not in papers[0] and "affiliationsAttemptedAt" not in papers[0]
+    assert papers[1]["authors"] == papers[2]["authors"] == ["Source Author"]
+
+
+def test_arxiv_author_lookup_failure_keeps_source_names():
+    class OfflineClient:
+        def request(self, url, **kwargs):
+            raise httpx.ReadTimeout("offline")
+
+    paper = {"id": "one", "bucket": "scholar", "title": "Paper", "authors": ["Source Author"],
+             "externalIds": {"arxiv": "2501.00001"}}
+    arxiv.enrich_authors(OfflineClient(), [paper])
+    assert paper["authors"] == ["Source Author"]
+
+
 def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch):
     client = FixtureClient()
     monkeypatch.setattr(refresh, "enrich_embeddings", lambda *args: None)
@@ -155,6 +199,10 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch):
         return feed
 
     first = run({}, {})
+    enriched = next(p for p in first["items"] if p["id"] == "2601.09999")
+    assert enriched["authors"] == ["Arxiv Author"]
+    pool = read(tmp_path / first["candidateUrl"], {})
+    assert pool["papers"][enriched["id"]]["authors"] == ["Arxiv Author"]
     assert len(client.samples) == 3 and all(len(s) == 6 for s in client.samples)
     reasons = [p.get("reason", "") for p in first["items"]]
     assert any(r.startswith("Cited by") for r in reasons)
