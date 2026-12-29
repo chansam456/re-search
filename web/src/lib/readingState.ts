@@ -24,6 +24,7 @@ export type ReadingAction =
   | { type: 'set-theme'; value: ReadingSnapshot['theme'] }
   | { type: 'set-season'; value: Season }
   | { type: 'open-publication'; feed: Feed; pool: Pool | null }
+  | { type: 'reset-reading' }
   | { type: 'replace'; snapshot: ReadingSnapshot; confirmed?: boolean }
 
 export type ReadingStore = {
@@ -152,6 +153,8 @@ export function applyReadingAction(snapshot: ReadingSnapshot, action: ReadingAct
         editions: recordEdition(next.editions, { id: pool.editionId, historyDays: pool.settings.historyDays, items }),
       }
     }
+    case 'reset-reading':
+      return { ...snapshot, saved: [], finished: {}, negative: [], editions: {} }
     case 'replace':
       if (!action.confirmed && hasReadingData(snapshot)) throw new ReadingReplacementRequired()
       return action.snapshot

@@ -33,6 +33,8 @@ Try the [web dashboard](https://chansam456.github.io/re-search/) or load ReSearc
 4. Click **Load Temporary Add-on…** and select `web/dist-firefox/manifest.json`.
 5. Open a new tab. ReSearch loads the shared paper feed.
 
+Click **Preferences** on the new tab to change dark mode or the Maple season, or to export or import a reading backup.
+
 After restarting Firefox, repeat steps 3 and 4 to load the add-on again. [Mozilla's temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
 ## Setup

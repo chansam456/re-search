@@ -15,6 +15,7 @@ export type FirefoxStorage = {
 export type FirefoxBrowser = {
   storage: FirefoxStorage
   runtime: {
+    openOptionsPage(): Promise<void>
     sendMessage(message: unknown): Promise<unknown>
     onMessage: { addListener(listener: (message: unknown) => Promise<unknown> | undefined): void }
   }

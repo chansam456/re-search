@@ -9,6 +9,17 @@ export function serializeReadingBackup(snapshot: ReadingSnapshot) {
   return text
 }
 
+export function downloadReadingBackup(snapshot: ReadingSnapshot) {
+  const text = serializeReadingBackup(snapshot)
+  const backup = new Blob([text], { type: 'application/json' })
+  const url = URL.createObjectURL(backup)
+  const download = document.createElement('a')
+  download.href = url
+  download.download = 'research-reading-backup.json'
+  download.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export function parseReadingBackup(text: string): ReadingSnapshot {
   let data: unknown
   try {

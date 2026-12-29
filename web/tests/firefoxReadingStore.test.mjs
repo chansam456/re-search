@@ -99,6 +99,31 @@ test('a rejected write leaves the stored snapshot intact and later messages keep
   assert.deepEqual((await first.load()).saved, [paper('saved')])
 })
 
+test('reset clears stored reading data and keeps the latest appearance preferences', async () => {
+  const browser = firefox()
+  const settings = browser.open()
+  const tab = browser.open()
+  await tab.dispatch({
+    type: 'replace',
+    snapshot: {
+      version: 1,
+      saved: [paper('saved')],
+      finished: { read: paper('read') },
+      negative: [paper('dismissed')],
+      editions: { '2026-12-24': [{ id: 'previous' }] },
+      theme: 'dark',
+      season: 'Winter',
+    },
+  })
+  const themeChange = tab.dispatch({ type: 'set-theme', value: 'light' })
+  const reset = settings.dispatch({ type: 'reset-reading' })
+  await themeChange
+  const expected = { version: 1, saved: [], finished: {}, negative: [], editions: {}, theme: 'light', season: 'Winter' }
+  assert.deepEqual(await reset, expected)
+  browser.restart()
+  assert.deepEqual(await browser.open().load(), expected)
+})
+
 test('two tabs use the first committed order even when a reading signal changes between selections', async () => {
   const editionId = '2026-12-24'
   const a = paper('a')

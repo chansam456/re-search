@@ -1,0 +1,118 @@
+:root {
+  color-scheme: light dark;
+  font: 0.875rem / 1.45 system-ui, sans-serif;
+  color: CanvasText;
+  /* Firefox paints the embedded Preferences frame with Canvas. Match the surrounding card. */
+  background-color: light-dark(#ffffff, #242326);
+  --divider: color-mix(in srgb, CanvasText 24%, transparent);
+  --secondary-text: color-mix(in srgb, CanvasText 75%, Canvas);
+  --control-accent: light-dark(#592acb, #b99aff);
+  accent-color: var(--control-accent);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+fieldset {
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+legend {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.preference-row + .preference-row,
+fieldset + fieldset {
+  border-block-start: 1px solid var(--divider);
+}
+
+.preference-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  min-block-size: 3rem;
+  padding: 0.625rem 1rem;
+}
+
+.preference-title,
+.preference-description {
+  margin: 0;
+}
+
+.preference-description {
+  margin-block-start: 0.25rem;
+  color: var(--secondary-text);
+}
+
+select, button {
+  font: inherit;
+  padding: 0.25rem 0.625rem;
+}
+
+input[type='checkbox'] {
+  margin: 0;
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--control-accent);
+  outline-offset: 2px;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.preference-row .backup-actions {
+  flex-shrink: 0;
+  max-inline-size: 55%;
+}
+
+@media (max-width: 34rem) {
+  fieldset + fieldset .preference-row {
+    flex-wrap: wrap;
+  }
+
+  .preference-row .backup-actions {
+    justify-content: flex-start;
+    max-inline-size: 100%;
+  }
+}
+
+dialog {
+  max-width: min(28rem, 90vw);
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-radius: 0.5rem;
+}
+
+dialog h2 {
+  margin-top: 0;
+  font-size: 1.125rem;
+}
+
+#settings-status {
+  margin: 0.5rem 1rem;
+}
+
+#settings-status:empty {
+  margin: 0;
+}

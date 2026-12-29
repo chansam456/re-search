@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>ReSearch Settings</title>
+  </head>
+  <body>
+    <fieldset disabled>
+      <legend>New tab appearance</legend>
+      <label class="preference-row">
+        Dark mode
+        <input id="dark-mode" type="checkbox">
+      </label>
+      <label class="preference-row">
+        Maple season
+        <select id="maple-season"></select>
+      </label>
+    </fieldset>
+    <fieldset disabled>
+      <legend>Reading data</legend>
+      <div class="preference-row">
+        <div>
+          <p class="preference-title" aria-hidden="true">Reading data</p>
+          <p class="preference-description">Backups include your reading activity and appearance preferences.</p>
+        </div>
+        <div class="backup-actions">
+          <button id="export-reading" type="button">Export reading data</button>
+          <button id="import-reading" type="button">Import reading data</button>
+          <button id="reset-reading" type="button">Reset reading data</button>
+          <input id="reading-backup" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+    </fieldset>
+    <p id="settings-status" role="status"></p>
+    <dialog id="replace-reading" aria-labelledby="replace-title" aria-describedby="replace-description">
+      <h2 id="replace-title">Replace reading data?</h2>
+      <p id="replace-description">Importing this backup will replace your current reading data and appearance preferences in ReSearch.</p>
+      <form method="dialog" class="backup-actions">
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="replace">Replace reading data</button>
+      </form>
+    </dialog>
+    <dialog id="confirm-reset" aria-labelledby="reset-title" aria-describedby="reset-description">
+      <h2 id="reset-title">Reset reading data?</h2>
+      <p id="reset-description">This clears saved and finished papers, feedback, and recommendation history.</p>
+      <form method="dialog" class="backup-actions">
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="reset">Reset reading data</button>
+      </form>
+    </dialog>
+    <script type="module" src="/extension/options.ts"></script>
+  </body>
+</html>

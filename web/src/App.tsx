@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useState } from 'react'
 import './App.css'
 import Maple from './Maple'
 import { seasons } from './lib/reading-tree/leaves.js'
@@ -9,7 +9,7 @@ import { loadFeed, loadCandidatePool } from './lib/feed'
 import { existingEdition } from './lib/history'
 import { hydrateReadingSnapshot } from './lib/readingState'
 import type { ReadingStore } from './lib/readingState'
-import { importReadingBackup, serializeReadingBackup } from './lib/readingBackup'
+import { downloadReadingBackup } from './lib/readingBackup'
 import { useReadingState } from './useReadingState'
 
 const emptyReading = hydrateReadingSnapshot({})
@@ -113,16 +113,14 @@ function RecommendationInfo({ reason }: { reason: string }) {
   )
 }
 
-function App({ dataRoot, readingStore, allowReadingImport = false }: {
+function App({ dataRoot, readingStore, openPreferences }: {
   dataRoot: URL
   readingStore: ReadingStore
-  allowReadingImport?: boolean
+  openPreferences?: () => Promise<void>
 }) {
   const { snapshot, dispatch, storageError } = useReadingState(readingStore)
   const { saved, finished, negative, season, theme } = snapshot ?? emptyReading
-  const backupInput = useRef<HTMLInputElement>(null)
-  const [importing, setImporting] = useState(false)
-  const [backupStatus, setBackupStatus] = useState<{ message: string; error?: boolean } | null>(null)
+  const [settingsError, setSettingsError] = useState('')
   const [sources, setSources] = useState<Bucket[]>([])
   const [year, setYear] = useState('')
   const [track, setTrack] = useState('')
@@ -186,37 +184,11 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
 
   function exportReadingBackup() {
     if (!snapshot) return
-    setBackupStatus(null)
-    let text: string
+    setSettingsError('')
     try {
-      text = serializeReadingBackup(snapshot)
+      downloadReadingBackup(snapshot)
     } catch {
-      setBackupStatus({ message: 'Reading data couldn’t be exported because it failed validation.', error: true })
-      return
-    }
-    const backup = new Blob([text], { type: 'application/json' })
-    const url = URL.createObjectURL(backup)
-    const download = document.createElement('a')
-    download.href = url
-    download.download = 'research-reading-backup.json'
-    download.click()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-  }
-
-  async function restoreReadingBackup(file: File) {
-    setImporting(true)
-    setBackupStatus(null)
-    try {
-      const imported = await importReadingBackup(readingStore, await file.text(), () =>
-        window.confirm('Replace the reading data and preferences currently stored in this extension?'))
-      if (imported) setBackupStatus({ message: 'Reading data imported.' })
-    } catch (error) {
-      setBackupStatus({
-        message: error instanceof Error ? error.message : 'Reading data could not be imported.',
-        error: true,
-      })
-    } finally {
-      setImporting(false)
+      setSettingsError('Reading data couldn’t be exported.')
     }
   }
 
@@ -404,33 +376,32 @@ function App({ dataRoot, readingStore, allowReadingImport = false }: {
       <main>
         <header className="masthead">
           {feed && <span className="refresh-time">Updated {new Date(feed.generatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>}
-          <div className="maple-seasons" role="group" aria-label="Maple season">
-            {seasons.map(option => (
-              <button key={option} type="button" aria-pressed={option === season}
-                disabled={!snapshot} onClick={() => void dispatch({ type: 'set-season', value: option })}>{option}</button>
-            ))}
-          </div>
-          <button className="theme-button" type="button" disabled={!snapshot}
-            onClick={() => void dispatch({ type: 'set-theme', value: theme === 'dark' ? 'light' : 'dark' })}>
-            {theme === 'dark' ? 'Light mode' : 'Dark mode'}
-          </button>
-          <button className="theme-button" type="button" disabled={!snapshot} onClick={exportReadingBackup}>
-            Export reading data
-          </button>
-          {allowReadingImport && (
+          {openPreferences ? (
+            <button className="theme-button" type="button" onClick={() => {
+              setSettingsError('')
+              void openPreferences().catch(() => setSettingsError('Could not open ReSearch Preferences.'))
+            }}>
+              Preferences
+            </button>
+          ) : (
             <>
-              <button className="theme-button" type="button" disabled={!snapshot || importing}
-                onClick={() => backupInput.current?.click()}>Import reading data</button>
-              <input ref={backupInput} type="file" accept=".json,application/json" aria-label="Reading backup JSON" hidden
-                onChange={event => {
-                  const file = event.currentTarget.files?.[0]
-                  event.currentTarget.value = ''
-                  if (file) void restoreReadingBackup(file)
-                }} />
+              <div className="maple-seasons" role="group" aria-label="Maple season">
+                {seasons.map(option => (
+                  <button key={option} type="button" aria-pressed={option === season}
+                    disabled={!snapshot} onClick={() => void dispatch({ type: 'set-season', value: option })}>{option}</button>
+                ))}
+              </div>
+              <button className="theme-button" type="button" disabled={!snapshot}
+                onClick={() => void dispatch({ type: 'set-theme', value: theme === 'dark' ? 'light' : 'dark' })}>
+                {theme === 'dark' ? 'Light mode' : 'Dark mode'}
+              </button>
+              <button className="theme-button" type="button" disabled={!snapshot} onClick={exportReadingBackup}>
+                Export reading data
+              </button>
             </>
           )}
         </header>
-        {backupStatus && <p role={backupStatus.error ? 'alert' : 'status'}>{backupStatus.message}</p>}
+        {settingsError && <p role="alert">{settingsError}</p>}
         {storageError && <p role="status">{storageError}</p>}
         <Maple papers={finished} season={season} dark={theme === 'dark'} />
         <div className="intro">

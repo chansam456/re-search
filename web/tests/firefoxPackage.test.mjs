@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { build } from 'vite'
 
-test('Firefox packages a local new tab and assets without copying the publisher data', async () => {
+test('Firefox packages the new tab and options page without copying the publisher data', async () => {
   const outDir = await mkdtemp(join(tmpdir(), 'research-firefox-package-'))
   try {
     await build({
@@ -33,16 +33,30 @@ test('Firefox packages a local new tab and assets without copying the publisher 
     for (const icon of new Set(Object.values(manifest.icons))) {
       assert.match(await read(icon), /<svg/)
     }
-    const html = await read(manifest.chrome_url_overrides.newtab)
-    const assets = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map(([, asset]) => asset)
-    assert.ok(assets.some(path => path.endsWith('.js')))
-    assert.ok(assets.some(path => path.endsWith('.css')))
-    for (const asset of assets) {
-      assert.match(asset, /^\.\/assets\//)
-      await read(asset)
+    async function readPageScripts(page) {
+      const html = await read(page)
+      const assets = [...html.matchAll(/(?:href|src)="([^"]+)"/g)].map(([, asset]) => asset)
+      assert.ok(assets.some(path => path.endsWith('.js')))
+      assert.ok(assets.some(path => path.endsWith('.css')))
+      for (const asset of assets) assert.match(asset, /^\.\/assets\//)
+      const sources = await Promise.all(assets.map(read))
+      return sources.filter((_, index) => assets[index].endsWith('.js')).join('')
     }
-    const scripts = await Promise.all(assets.filter(path => path.endsWith('.js')).map(read))
-    assert.match(scripts.join(''), /https:\/\/chansam456\.github\.io\/re-search\/data\//)
+
+    const newTabScripts = await readPageScripts(manifest.chrome_url_overrides.newtab)
+    assert.match(newTabScripts, /https:\/\/chansam456\.github\.io\/re-search\/data\//)
+    assert.match(newTabScripts, /\.openOptionsPage\(\)/)
+
+    assert.deepEqual(manifest.options_ui, { page: 'options.html', open_in_tab: false })
+    const options = await read(manifest.options_ui.page)
+    assert.match(options, /id="dark-mode" type="checkbox"/)
+    assert.match(options, /<select id="maple-season"/)
+    assert.match(options, /id="export-reading"/)
+    assert.match(options, /id="import-reading"/)
+    assert.match(options, /id="reset-reading"/)
+    assert.match(options, /<dialog id="confirm-reset"/)
+    assert.match(options, /<dialog id="replace-reading"/)
+    await readPageScripts(manifest.options_ui.page)
   } finally {
     await rm(outDir, { recursive: true, force: true })
   }

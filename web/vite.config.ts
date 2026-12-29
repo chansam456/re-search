@@ -31,6 +31,7 @@ export default defineConfig(({ mode }) => {
       rolldownOptions: {
         input: {
           index: fileURLToPath(new URL('./index.html', import.meta.url)),
+          options: fileURLToPath(new URL('./options.html', import.meta.url)),
           background: fileURLToPath(new URL('./extension/background.ts', import.meta.url)),
         },
         output: {
