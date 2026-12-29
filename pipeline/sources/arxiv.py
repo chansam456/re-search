@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+import re
 from xml.etree import ElementTree
 
 import feedparser
@@ -6,6 +7,7 @@ import httpx
 
 from pipeline.affiliations import AUTHOR_LIMIT
 from pipeline.config import CATEGORIES
+from pipeline.merge import normalize
 from pipeline.models import Result
 
 
@@ -69,6 +71,34 @@ def parse_arxiv(xml: bytes) -> list[dict]:
         papers.append(paper)
 
     return papers
+
+
+def enrich_authors(client, papers):
+    by_id = {}
+    for paper in papers:
+        identifier = paper.get("externalIds", {}).get("arxiv")
+        if identifier and paper.get("bucket") != "arxiv":
+            by_id.setdefault(re.sub(r"v\d+$", "", identifier), []).append(paper)
+    if not by_id:
+        return
+    try:
+        response = client.request("https://export.arxiv.org/api/query", params={
+            "id_list": ",".join(sorted(by_id)), "max_results": len(by_id),
+        })
+        records = parse_arxiv(response.content)
+    except (httpx.HTTPError, ValueError, KeyError, AttributeError, IndexError):
+        return
+    for record in records:
+        for paper in by_id.get(record["id"], []):
+            if not record["authors"] or normalize(record["title"]) != normalize(paper["title"]):
+                continue
+            if paper["authors"] != record["authors"]:
+                paper["authors"] = record["authors"]
+                paper.pop("authorAffiliations", None)
+                paper.pop("affiliationsAttemptedAt", None)
+            if record.get("authorAffiliations"):
+                paper["authorAffiliations"] = record["authorAffiliations"]
+
 
 def fetch_arxiv() -> bytes:
     response = httpx.get(
