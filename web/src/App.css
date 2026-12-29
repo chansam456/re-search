@@ -138,7 +138,7 @@ select {
   font-size: .82rem;
 }
 .paper { padding: .8rem clamp(.85rem, 3vw, 1.2rem) 1rem; overflow-wrap: anywhere; }
-.paper[data-departing] { opacity: .55; }
+.paper:is([data-departing], [data-read]) { opacity: .55; }
 @media (prefers-reduced-motion: no-preference) {
   .paper { transition: opacity 500ms ease; }
 }

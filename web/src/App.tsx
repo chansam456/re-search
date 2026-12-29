@@ -118,16 +118,17 @@ function RecommendationInfo({ reason }: { reason: string }) {
   )
 }
 
-function PaperCard({ paper, actions, openedAt, departing }: {
+function PaperCard({ paper, actions, openedAt, departing, read }: {
   paper: Paper
   actions: React.ReactNode
   openedAt?: number
   departing?: boolean
+  read?: boolean
 }) {
   const compact = openedAt === undefined && paper.bucket === 'arxiv' &&
     !paper.authors.length && !paper.publishedAt && !paper.tags?.length && !paper.venues?.length
   return (
-    <li className="paper" data-departing={departing || undefined} data-compact={compact || undefined}>
+    <li className="paper" data-departing={departing || undefined} data-read={read || undefined} data-compact={compact || undefined}>
       {(openedAt !== undefined || paper.publishedAt || paper.tags?.length || paper.venues?.length || paper.bucket) && (
         <div className="metadata">
           {!!paper.tags?.length && (
@@ -528,7 +529,8 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
     return (
       <ul className="paper-list">
         {rows.map(paper => (
-          <PaperCard key={paper.id} paper={paper} departing={!activeIds.has(paper.id)} actions={paperActions(paper)} />
+          <PaperCard key={paper.id} paper={paper} departing={!activeIds.has(paper.id)}
+            read={view === 'Suggested' && Object.hasOwn(finished, paper.id)} actions={paperActions(paper)} />
         ))}
       </ul>
     )
