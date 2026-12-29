@@ -1,19 +1,37 @@
+import type { HistoryItem, RecentHistory } from '../src/lib/recentHistory.ts'
+
 export type StorageChange = { oldValue?: unknown; newValue?: unknown }
 export type StorageListener = (changes: Record<string, StorageChange>, area: string) => void
+
+type FirefoxEvent<Listener> = {
+  addListener(listener: Listener): void
+  removeListener(listener: Listener): void
+}
+
+export type FirefoxPermissions = { permissions?: string[] }
+type PermissionListener = (permissions: FirefoxPermissions) => void
+export type HistoryRemoval = { allHistory: boolean; urls: string[] }
 
 export type FirefoxStorage = {
   local: {
     get(key: string): Promise<Record<string, unknown>>
     set(items: Record<string, unknown>): Promise<void>
   }
-  onChanged: {
-    addListener(listener: StorageListener): void
-    removeListener(listener: StorageListener): void
-  }
+  onChanged: FirefoxEvent<StorageListener>
 }
 
 export type FirefoxBrowser = {
   storage: FirefoxStorage
+  permissions: {
+    contains(permissions: FirefoxPermissions): Promise<boolean>
+    request(permissions: FirefoxPermissions): Promise<boolean>
+    onAdded: FirefoxEvent<PermissionListener>
+    onRemoved: FirefoxEvent<PermissionListener>
+  }
+  history?: {
+    search(query: Parameters<RecentHistory['search']>[0]): Promise<HistoryItem[]>
+    onVisitRemoved: FirefoxEvent<(removed: HistoryRemoval) => void>
+  }
   runtime: {
     openOptionsPage(): Promise<void>
     sendMessage(message: unknown): Promise<unknown>

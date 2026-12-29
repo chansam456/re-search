@@ -10,13 +10,18 @@ function firefoxPackage(): Plugin {
     apply: 'build',
     transformIndexHtml: {
       order: 'pre',
-      handler: html => html.replace('src="/src/main.tsx"', 'src="/extension/main.tsx"'),
+      handler: (html, { path }) => path === '/index.html'
+        ? html.replace('</head>', '  <script vite-ignore src="./assets/startup.js"></script>\n  </head>')
+          .replace('src="/src/main.tsx"', 'src="/extension/main.tsx"')
+        : html,
     },
     generateBundle() {
       for (const fileName of ['manifest.json', 'icon.svg']) {
         const source = readFileSync(new URL('./extension/' + fileName, import.meta.url))
         this.emitFile({ type: 'asset', fileName, source })
       }
+      const startup = readFileSync(new URL('./extension/startup.js', import.meta.url))
+      this.emitFile({ type: 'asset', fileName: 'assets/startup.js', source: startup })
     },
   }
 }

@@ -3,37 +3,42 @@ import type { Paper } from './lib/papers'
 import { paintLeaves } from './lib/reading-tree/leaves.js'
 import type { Season, TreeNode } from './lib/reading-tree/leaves.js'
 
-type Props = { papers: Record<string, Paper>; season: Season; dark: boolean }
+type Props = { papers: Record<string, Paper> | null; previewCount?: number; season: Season; dark: boolean }
 
-export default function Maple({ papers, season, dark }: Props) {
+export default function Maple({ papers, previewCount = 0, season, dark }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null)
-  const nodes = useMemo(() => Object.values(papers).slice(-500).map(
-    (paper, i): TreeNode => ({ paper, i, x: NaN, y: NaN, r: 0 }),
-  ), [papers])
+  const hydrated = papers !== null
+  const nodes = useMemo(() => {
+    const entries = papers ? Object.values(papers).slice(-500) :
+      Array.from({ length: Math.min(previewCount, 500) }, (_, i) => ({ id: `preview:${i}` }))
+    return entries.map((paper, i): TreeNode => ({ paper, i, x: NaN, y: NaN, r: 0 }))
+  }, [papers, previewCount])
   const [hover, setHover] = useState('')
   const [selected, setSelected] = useState('')
-  const active = papers[selected] ?? papers[hover]
+  const active = papers?.[selected] ?? papers?.[hover]
   const focus = active?.id ?? ''
-  const animated = useRef<{ nodes: TreeNode[]; growth: Map<string, number> }>({
-    nodes, growth: new Map(),
+  const animated = useRef<{ nodes: TreeNode[]; hydrated: boolean; growth: Map<string, number> }>({
+    nodes, hydrated, growth: new Map(),
   })
 
   useLayoutEffect(() => {
-    const element = canvas.current
-    const context = element?.getContext('2d')
-    if (!element || !context) return
-    const prior = animated.current.nodes
+    const previous = animated.current
+    const prior = previous.nodes
     const newest = nodes.at(-1)
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (prior !== nodes) {
-      const appended = newest && !prior.some(node => node.paper.id === newest.paper.id)
+    if (prior !== nodes || hydrated !== previous.hydrated) {
+      const appended = hydrated && previous.hydrated && newest
+        && !prior.some(node => node.paper.id === newest.paper.id)
         && prior.slice(-(nodes.length - 1)).every((node, index, tail) =>
           node.paper.id === nodes[nodes.length - 1 - tail.length + index]?.paper.id)
       animated.current = {
-        nodes,
-        growth: !reducedMotion && appended ? new Map([[newest.paper.id, performance.now() / 1000]]) : new Map(),
+        nodes, hydrated,
+        growth: appended && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ?
+          new Map([[newest.paper.id, performance.now() / 1000]]) : new Map(),
       }
     }
+    const element = canvas.current
+    const context = element?.getContext('2d')
+    if (!element || !context) return
     const { growth } = animated.current
     let frame = 0
     function draw(now: number) {
@@ -66,7 +71,7 @@ export default function Maple({ papers, season, dark }: Props) {
       observer.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [nodes, season, dark, focus])
+  }, [nodes, hydrated, season, dark, focus])
 
   function hit(clientX: number, clientY: number) {
     const rect = canvas.current?.getBoundingClientRect()
@@ -85,18 +90,18 @@ export default function Maple({ papers, season, dark }: Props) {
 
   return (
     <section className="maple" aria-label="Reading tree">
-      {nodes.length > 0 && (
-        <canvas
-          ref={canvas}
-          aria-label="Maple tree of recently finished papers. The Read view lists all finished papers."
-          onPointerMove={event => setHover(hit(event.clientX, event.clientY))}
-          onPointerLeave={() => setHover('')}
-          onClick={event => {
-            const id = hit(event.clientX, event.clientY)
-            setSelected(current => current === id ? '' : id)
-          }}
-        />
-      )}
+      <canvas
+        ref={canvas}
+        aria-label={nodes.length > 0 ?
+          'Maple tree of recently finished papers. The Read view lists all finished papers.' :
+          'Bare maple tree. Finish papers to grow leaves.'}
+        onPointerMove={hydrated ? event => setHover(hit(event.clientX, event.clientY)) : undefined}
+        onPointerLeave={hydrated ? () => setHover('') : undefined}
+        onClick={hydrated ? event => {
+          const id = hit(event.clientX, event.clientY)
+          setSelected(current => current === id ? '' : id)
+        } : undefined}
+      />
       {active && (
         <div className="maple-paper">
           {selected === active.id ? (

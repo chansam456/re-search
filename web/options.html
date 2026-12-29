@@ -7,7 +7,7 @@
     <title>ReSearch Settings</title>
   </head>
   <body>
-    <fieldset disabled>
+    <fieldset data-reading-settings disabled>
       <legend>New tab appearance</legend>
       <label class="preference-row">
         Dark mode
@@ -19,6 +19,26 @@
       </label>
     </fieldset>
     <fieldset disabled>
+      <legend>Recent papers</legend>
+      <div class="preference-row">
+        <div>
+          <label for="recent-days">Recent history window (days)</label>
+          <p class="preference-description" id="recent-days-description">Uses visits available in Firefox history.</p>
+        </div>
+        <input id="recent-days" type="number" step="1" required aria-describedby="recent-days-description">
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Recent history access</legend>
+      <div class="preference-row recent-access">
+        <div>
+          <p class="preference-description">ReSearch uses Firefox history locally to find arXiv papers you opened.</p>
+          <p id="recent-access-status" role="status"></p>
+        </div>
+        <button id="enable-recent" type="button" disabled>Enable Recent</button>
+      </div>
+    </fieldset>
+    <fieldset data-reading-settings disabled>
       <legend>Reading data</legend>
       <div class="preference-row">
         <div>

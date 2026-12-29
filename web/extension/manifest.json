@@ -19,6 +19,7 @@
     "type": "module"
   },
   "permissions": ["storage"],
+  "optional_permissions": ["history"],
   "host_permissions": ["https://chansam456.github.io/*"],
   "browser_specific_settings": {
     "gecko": {

@@ -1,12 +1,34 @@
 import { isRecord } from '../src/lib/papers.ts'
 import {
-  applyReadingAction, hydrateReadingSnapshot, readingStorageKey, ReadingReplacementRequired,
+  applyReadingAction, hydrateReadingSnapshot, readingFields, readingStorageKey, ReadingReplacementRequired,
 } from '../src/lib/readingState.ts'
 import type { ReadingAction, ReadingSnapshot, ReadingStore } from '../src/lib/readingState.ts'
 import type { FirefoxBrowser, FirefoxStorage, StorageListener } from './browser.ts'
 
 const dispatchMessage = 'research:dispatch-reading-action'
+const startupKey = 'research:startup:v1'
 type ReadingReply = { status: 'ok'; snapshot: ReadingSnapshot } | { status: 'confirmation-required' }
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function cacheStartup({ theme, saved, finished, season }: ReadingSnapshot, seedOnly = false) {
+  if (typeof window === 'undefined') return
+  try {
+    const cached = localStorage.getItem(startupKey)
+    if (seedOnly && cached !== null) {
+      let preview: unknown
+      try { preview = JSON.parse(cached) } catch { preview = undefined }
+      if (isRecord(preview) && readingFields.theme(preview.theme) && isCount(preview.savedCount) &&
+          isCount(preview.finishedCount) && readingFields.season(preview.season)) return
+    }
+    const next = JSON.stringify({ theme, savedCount: saved.length, finishedCount: Object.keys(finished).length, season })
+    if (cached !== next) localStorage.setItem(startupKey, next)
+  } catch {
+    // This cache is optional. The committed snapshot lives in browser.storage.local.
+  }
+}
 
 function decodeSnapshot(value: unknown) {
   return hydrateReadingSnapshot(isRecord(value) && value.version === 1 ? value : {})
@@ -35,6 +57,7 @@ export function createReadingMessageHandler(storage: FirefoxStorage['local']) {
       if (next !== previous && JSON.stringify(next) !== JSON.stringify(previous)) {
         await storage.set({ [readingStorageKey]: next })
       }
+      cacheStartup(next)
       return { status: 'ok', snapshot: next }
     })
     queue = operation.catch(() => undefined)
@@ -44,7 +67,11 @@ export function createReadingMessageHandler(storage: FirefoxStorage['local']) {
 
 export function createFirefoxReadingStore({ runtime, storage }: FirefoxBrowser): ReadingStore {
   return {
-    load: () => loadSnapshot(storage.local),
+    async load() {
+      const snapshot = await loadSnapshot(storage.local)
+      cacheStartup(snapshot, true)
+      return snapshot
+    },
     async dispatch(action) {
       const reply = await runtime.sendMessage({ type: dispatchMessage, action })
       if (isRecord(reply) && reply.status === 'confirmation-required') throw new ReadingReplacementRequired()

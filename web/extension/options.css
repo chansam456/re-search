@@ -58,9 +58,14 @@ fieldset + fieldset {
   color: var(--secondary-text);
 }
 
-select, button {
+select, button, #recent-days {
   font: inherit;
   padding: 0.25rem 0.625rem;
+}
+
+#recent-days {
+  inline-size: 6rem;
+  max-inline-size: 100%;
 }
 
 input[type='checkbox'] {
@@ -113,6 +118,16 @@ dialog h2 {
   margin: 0.5rem 1rem;
 }
 
-#settings-status:empty {
+.recent-access .preference-description {
+  margin-block-start: 0;
+}
+
+#recent-access-status {
+  margin: 0.25rem 0 0;
+  margin-inline-start: 0.5rem;
+}
+
+#settings-status:empty,
+#recent-access-status:empty {
   margin: 0;
 }

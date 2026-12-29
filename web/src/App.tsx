@@ -8,14 +8,19 @@ import { buckets } from './lib/ranking'
 import { loadFeed, loadCandidatePool } from './lib/feed'
 import { existingEdition } from './lib/history'
 import { hydrateReadingSnapshot } from './lib/readingState'
-import type { ReadingStore } from './lib/readingState'
+import type { ReadingSnapshot, ReadingStore } from './lib/readingState'
 import { downloadReadingBackup } from './lib/readingBackup'
 import { useReadingState } from './useReadingState'
+import { arxivPaperId } from './lib/recentHistory'
+import type { RecentHistory } from './lib/recentHistory'
+import { useRecentHistory } from './useRecentHistory'
 
 const emptyReading = hydrateReadingSnapshot({})
 
 type Publication = { root: URL; feed: Feed; pool?: Pool | null }
 const paperViews = ['Suggested', 'Saved', 'Read', 'Less like this'] as const
+const extensionViews = ['Suggested', 'Saved', 'Read', 'Recent', 'Less like this'] as const
+type View = (typeof extensionViews)[number]
 
 const labels = { scholar: 'Semantic Scholar', conference: 'Conferences', arxiv: 'arXiv' }
 
@@ -113,13 +118,151 @@ function RecommendationInfo({ reason }: { reason: string }) {
   )
 }
 
-function App({ dataRoot, readingStore, openPreferences }: {
+function PaperCard({ paper, actions, openedAt, departing }: {
+  paper: Paper
+  actions: React.ReactNode
+  openedAt?: number
+  departing?: boolean
+}) {
+  return (
+    <li className="paper" data-departing={departing || undefined}>
+      {(openedAt !== undefined || paper.publishedAt || paper.tags?.length || paper.venues?.length || paper.bucket) && (
+        <div className="metadata">
+          {!!paper.tags?.length && (
+            <ul className="tags" aria-label="Research topics">
+              {paper.tags.map(tag => <li key={tag}>{tag}</li>)}
+            </ul>
+          )}
+          {openedAt !== undefined ? (
+            <time dateTime={new Date(openedAt).toISOString()}>
+              Opened {new Date(openedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })}
+            </time>
+          ) : paper.publishedAt && (
+            <time dateTime={paper.publishedAt}>
+              {new Date(paper.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
+            </time>
+          )}
+          {(openedAt !== undefined || paper.bucket && paper.bucket !== 'conference' || !!paper.venues?.length) && (
+            <div className="paper-sources">
+              {(openedAt !== undefined || paper.bucket && paper.bucket !== 'conference') && (
+                <span className="source-chip" data-source={openedAt !== undefined ? 'arxiv' : paper.bucket}>
+                  {openedAt !== undefined ? 'arXiv' : labels[paper.bucket!]}
+                </span>
+              )}
+              {paper.venues?.map(venue => (
+                <a className="source-chip" data-source="conference" key={venue.url} href={venue.url}>
+                  {venue.name} {venue.year} · {venue.track}{venue.presentation && ` · ${venue.presentation}`}
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <h3><a href={paper.url}>{paper.title}</a></h3>
+      {!!paper.authors.length && <PaperAuthors paper={paper} />}
+      {actions}
+    </li>
+  )
+}
+
+function RecentPapers({ history, state, retry, papers, search, clearSearch, onOpenPreferences, actions }: {
+  history: RecentHistory
+  state: ReturnType<typeof useRecentHistory>['state']
+  retry: () => void
+  papers: Paper[]
+  search: string
+  clearSearch: () => void
+  onOpenPreferences?: () => void
+  actions: (paper: Paper) => React.ReactNode
+}) {
+  const [requesting, setRequesting] = useState(false)
+  const [requestError, setRequestError] = useState('')
+
+  async function enableRecent() {
+    setRequesting(true)
+    setRequestError('')
+    try {
+      if (await history.requestPermission()) retry()
+    } catch (error) {
+      setRequestError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setRequesting(false)
+    }
+  }
+
+  if (state.status === 'permission') return (
+    <div className="empty recent-permission">
+      <div className="recent-permission-row">
+        <p>ReSearch uses your Firefox history on this device to find arXiv papers you’ve opened.</p>
+        <button className="theme-button recent-permission-button" type="button" disabled={requesting} onClick={() => void enableRecent()}>
+          {requesting ? 'Requesting access…' : 'Enable Recent'}
+        </button>
+      </div>
+      {requestError && (
+        <div className="recent-permission-error" role="alert">
+          <p>Firefox could not request history access. {requestError}</p>
+          {onOpenPreferences && (
+            <button className="text-button" type="button" onClick={onOpenPreferences}>Open ReSearch Preferences</button>
+          )}
+          <p>You can also allow history access under ReSearch → Permissions in Firefox’s Add-ons Manager.</p>
+        </div>
+      )}
+    </div>
+  )
+  if (state.status === 'checking') return <p className="empty" role="status">Checking recent history…</p>
+  if (state.status !== 'ready') return (
+    <p className="empty" role="status">Could not load recent history. <button className="text-button" onClick={retry}>Try again</button></p>
+  )
+  if (!state.entries.length) return (
+    <p className="empty">No arXiv papers opened in the last {state.days === 1 ? 'day' : `${state.days} days`}.</p>
+  )
+
+  const metadata = new Map<string, Paper>()
+  for (const paper of papers) {
+    const id = paper.externalIds?.arxiv || arxivPaperId(paper.url) || (paper.pdfUrl && arxivPaperId(paper.pdfUrl))
+    if (id && !metadata.has(id)) metadata.set(id, paper)
+  }
+  const rows = state.entries.map(entry => {
+    const known = metadata.get(entry.arxivId)
+    const paper: Paper = known ?? {
+      id: `arxiv:${entry.arxivId}`,
+      title: entry.title || entry.arxivId,
+      authors: [],
+      url: `https://arxiv.org/abs/${entry.arxivId}`,
+      bucket: 'arxiv',
+    }
+    return { entry, paper }
+  }).filter(({ entry, paper }) =>
+    [paper.title, entry.arxivId, ...paper.authors].some(field => field.toLowerCase().includes(search)))
+
+  if (!rows.length) return (
+    <p className="empty">No matching papers. <button className="text-button" onClick={clearSearch}>Clear search</button></p>
+  )
+  return (
+    <ul className="paper-list">
+      {rows.map(({ entry, paper }) => (
+        <PaperCard key={entry.arxivId} paper={paper} openedAt={entry.lastVisitedAt} actions={actions(paper)} />
+      ))}
+    </ul>
+  )
+}
+
+function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }: {
   dataRoot: URL
   readingStore: ReadingStore
   openPreferences?: () => Promise<void>
+  recentHistory?: RecentHistory
+  startup?: {
+    theme: ReadingSnapshot['theme']
+    savedCount: number
+    finishedCount?: number
+    season?: ReadingSnapshot['season']
+  }
 }) {
   const { snapshot, dispatch, storageError } = useReadingState(readingStore)
-  const { saved, finished, negative, season, theme } = snapshot ?? emptyReading
+  const { saved, finished, negative } = snapshot ?? emptyReading
+  const theme = snapshot?.theme ?? startup?.theme ?? emptyReading.theme
+  const season = snapshot?.season ?? startup?.season ?? emptyReading.season
   const [settingsError, setSettingsError] = useState('')
   const [sources, setSources] = useState<Bucket[]>([])
   const [year, setYear] = useState('')
@@ -133,7 +276,8 @@ function App({ dataRoot, readingStore, openPreferences }: {
   const pool = activePublication?.pool
   const fallback = Boolean(feed?.candidateUrl && pool === null)
   const error = failedRoot === dataRoot ? 'Could not load the feed' : null
-  const [view, setView] = useState<(typeof paperViews)[number]>('Suggested')
+  const [view, setView] = useState<View>('Suggested')
+  const recent = useRecentHistory(recentHistory, view === 'Recent')
   const [departures, setDepartures] = useState<{ paper: Paper; index: number }[]>([])
   const [query, setQuery] = useState('')
   const [abstractPaper, setAbstractPaper] = useState<Paper | null>(null)
@@ -214,7 +358,7 @@ function App({ dataRoot, readingStore, openPreferences }: {
   const bookmarked = saved.map(paper => current.get(paper.id) ?? paper)
   const finishedPapers = Object.values(finished).map(paper => current.get(paper.id) ?? paper)
   const savedIds = new Set(saved.map(paper => paper.id))
-  function paperActions(paper: Paper) {
+  function paperActions(paper: Paper, recent = false) {
     const isSaved = savedIds.has(paper.id)
     const isRead = Object.hasOwn(finished, paper.id)
     return (
@@ -237,7 +381,7 @@ function App({ dataRoot, readingStore, openPreferences }: {
         {paper.pdfUrl && (
           <a href={paper.pdfUrl} target="_blank" rel="noreferrer">PDF <span aria-hidden="true">↗</span></a>
         )}
-        {dismissed.has(paper.id) ? (
+        {!recent && (dismissed.has(paper.id) ? (
           <button className="text-button" type="button" disabled={!snapshot} aria-label={`Undo Less like this for ${paper.title}`}
             onClick={() => restoreSuggestion(paper.id)}>Undo</button>
         ) : (
@@ -245,7 +389,7 @@ function App({ dataRoot, readingStore, openPreferences }: {
             onClick={() => hideSuggestion(paper)}>
             Less like this
           </button>
-        )}
+        ))}
         {view === 'Suggested' && paper.reason && <RecommendationInfo reason={paper.reason} />}
       </div>
     )
@@ -259,14 +403,20 @@ function App({ dataRoot, readingStore, openPreferences }: {
   const topics = [...new Set(Object.values(paperLists).flatMap(list =>
     list.flatMap(paper => paper.tags ?? [])))].sort()
   const activeTopics = selectedTopics.filter(topic => topics.includes(topic))
+  const viewPapers = view === 'Recent' ? [] : paperLists[view]
   const counts = buckets.map(key => ({
-    key, count: paperLists[view].filter(paper => (paper.bucket ?? 'arxiv') === key).length,
+    key, count: viewPapers.filter(paper => (paper.bucket ?? 'arxiv') === key).length,
   }))
   const search = query.trim().toLowerCase()
   const matchesSearch = (paper: Paper) => [paper.title, paper.summary, ...paper.authors].some(
     field => field?.toLowerCase().includes(search),
   )
-  const viewCounts = { Saved: saved.length, Read: finishedPapers.length, 'Less like this': negative.length }
+  const viewCounts = {
+    Saved: snapshot?.saved.length ?? startup?.savedCount ?? 0,
+    Read: snapshot ? finishedPapers.length : startup?.finishedCount ?? 0,
+    Recent: recent.state.status === 'ready' ? recent.state.entries.length : undefined,
+    'Less like this': negative.length,
+  }
 
   function hideSuggestion(paper: Paper) {
     if (view === 'Suggested') retainPaper(paper)
@@ -289,7 +439,7 @@ function App({ dataRoot, readingStore, openPreferences }: {
     if (activeTopics.length && !paper.tags?.some(tag => activeTopics.includes(tag))) return false
     return matchesSearch(paper)
   }
-  const activePapers = paperLists[view].filter(paper =>
+  const activePapers = viewPapers.filter(paper =>
     (view !== 'Suggested' || (!dismissed.has(paper.id) && !savedIds.has(paper.id))) && matchesFilters(paper))
 
   if (sort === 'newest' || (view === 'Suggested' && !feed?.editionId)) activePapers.sort((a, b) => {
@@ -326,37 +476,7 @@ function App({ dataRoot, readingStore, openPreferences }: {
     return (
       <ul className="paper-list">
         {rows.map(paper => (
-          <li key={paper.id} className="paper" data-departing={!activeIds.has(paper.id) || undefined}>
-            {(paper.publishedAt || paper.tags?.length || paper.venues?.length || paper.bucket) && (
-              <div className="metadata">
-                {!!paper.tags?.length && (
-                  <ul className="tags" aria-label="Research topics">
-                    {paper.tags.map(tag => <li key={tag}>{tag}</li>)}
-                  </ul>
-                )}
-                {paper.publishedAt && (
-                  <time dateTime={paper.publishedAt}>
-                    {new Date(paper.publishedAt).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
-                  </time>
-                )}
-                {(paper.bucket && paper.bucket !== 'conference' || !!paper.venues?.length) && (
-                  <div className="paper-sources">
-                    {paper.bucket && paper.bucket !== 'conference' && (
-                      <span className="source-chip" data-source={paper.bucket}>{labels[paper.bucket]}</span>
-                    )}
-                    {paper.venues?.map(venue => (
-                      <a className="source-chip" data-source="conference" key={venue.url} href={venue.url}>
-                        {venue.name} {venue.year} · {venue.track}{venue.presentation && ` · ${venue.presentation}`}
-                      </a>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            <h3><a href={paper.url}>{paper.title}</a></h3>
-            <PaperAuthors paper={paper} />
-            {paperActions(paper)}
-          </li>
+          <PaperCard key={paper.id} paper={paper} departing={!activeIds.has(paper.id)} actions={paperActions(paper)} />
         ))}
       </ul>
     )
@@ -371,16 +491,18 @@ function App({ dataRoot, readingStore, openPreferences }: {
     setSelectedTopics([])
   }
 
+  function showPreferences() {
+    setSettingsError('')
+    void openPreferences?.().catch(() => setSettingsError('Could not open ReSearch Preferences.'))
+  }
+
   return (
     <>
       <main>
         <header className="masthead">
           {feed && <span className="refresh-time">Updated {new Date(feed.generatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>}
           {openPreferences ? (
-            <button className="theme-button" type="button" onClick={() => {
-              setSettingsError('')
-              void openPreferences().catch(() => setSettingsError('Could not open ReSearch Preferences.'))
-            }}>
+            <button className="theme-button" type="button" onClick={showPreferences}>
               Preferences
             </button>
           ) : (
@@ -403,23 +525,25 @@ function App({ dataRoot, readingStore, openPreferences }: {
         </header>
         {settingsError && <p role="alert">{settingsError}</p>}
         {storageError && <p role="status">{storageError}</p>}
-        <Maple papers={finished} season={season} dark={theme === 'dark'} />
+        <Maple papers={snapshot?.finished ?? null} previewCount={startup?.finishedCount}
+          season={season} dark={theme === 'dark'} />
         <div className="intro">
           <h1>Your research feed</h1>
           <div className="search">
             <span className="search-icon" aria-hidden="true" />
-            <input type="search" aria-label="Search papers" placeholder="Search titles, abstracts, or authors"
+            <input type="search" aria-label="Search papers"
+              placeholder={view === 'Recent' ? 'Search titles, arXiv IDs, or authors' : 'Search titles, abstracts, or authors'}
               value={query} onChange={event => setQuery(event.target.value)} />
           </div>
         </div>
 
         <div className="paper-toolbar">
           <nav className="paper-views" aria-label="Paper lists">
-            {paperViews.map(option => (
+            {(recentHistory ? extensionViews : paperViews).map(option => (
               <button key={option} type="button" aria-pressed={option === view}
                 onClick={() => selectView(option)}>
                 {option}
-                {option !== 'Suggested' && (
+                {option !== 'Suggested' && viewCounts[option] !== undefined && (
                   <span className="count" style={{
                     width: `${1.25 + (String(viewCounts[option]).length - 1) * 0.45}rem`,
                   }}>{viewCounts[option]}</span>
@@ -427,7 +551,7 @@ function App({ dataRoot, readingStore, openPreferences }: {
               </button>
             ))}
           </nav>
-          <div className="filters" aria-label="Paper filters">
+          {view !== 'Recent' && <div className="filters" aria-label="Paper filters">
             <FilterPicker label="Topics" options={topics.map(name => ({ key: name, name }))}
               selected={activeTopics} onChange={setSelectedTopics} />
             <FilterPicker label="Sources" selected={sources} onChange={setSources}
@@ -437,11 +561,21 @@ function App({ dataRoot, readingStore, openPreferences }: {
                 { key: 'ranked', name: view === 'Suggested' ? 'Ranked' : 'List order' },
                 { key: 'newest', name: 'Newest' },
               ]} />
-          </div>
+          </div>}
         </div>
 
+        {view === 'Recent' && recentHistory && <section className="saved-section" aria-label="Recent arXiv papers">
+          <RecentPapers history={recentHistory} state={recent.state} retry={recent.retry} search={search}
+            clearSearch={() => setQuery('')}
+            onOpenPreferences={openPreferences && showPreferences}
+            actions={paper => paperActions(paper, true)}
+            papers={[...bookmarked, ...finishedPapers, ...items, ...(feed?.items ?? []), ...Object.values(pool?.papers ?? {})]} />
+        </section>}
+
         {view === 'Saved' && <section className="saved-section" aria-label="Saved papers">
-          {displayedPapers.length === 0 ? (
+          {!snapshot && !storageError ? (
+            <p className="empty" role="status">Loading saved papers…</p>
+          ) : displayedPapers.length === 0 ? (
             <p className="empty">{paperLists['Saved'].length ? <>No matching papers. <button className="text-button" onClick={clearFilters}>Clear filters</button></> : 'Bookmark papers to keep them here for later.'}</p>
           ) : (
             renderPapers(displayedPapers)
@@ -449,7 +583,9 @@ function App({ dataRoot, readingStore, openPreferences }: {
         </section>}
 
         {view === 'Read' && <section className="saved-section" aria-label="Finished papers">
-          {displayedPapers.length === 0 ? (
+          {!snapshot && !storageError && startup?.finishedCount !== undefined ? (
+            <p className="empty" role="status">Loading finished papers…</p>
+          ) : displayedPapers.length === 0 ? (
             <p className="empty">{paperLists['Read'].length ? <>No matching papers. <button className="text-button" onClick={clearFilters}>Clear filters</button></> : 'Papers you mark as finished will appear here.'}</p>
           ) : (
             renderPapers(displayedPapers)

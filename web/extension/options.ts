@@ -2,11 +2,19 @@ import './options.css'
 import { downloadReadingBackup, importReadingBackup } from '../src/lib/readingBackup.ts'
 import type { ReadingAction, ReadingSnapshot } from '../src/lib/readingState.ts'
 import { seasons } from '../src/lib/reading-tree/leaves.js'
+import { DEFAULT_RECENT_DAYS, MAX_RECENT_DAYS, isRecentDays } from '../src/lib/recentHistory.ts'
 import { firefoxBrowser } from './browser.ts'
 import { createFirefoxReadingStore } from './readingStore.ts'
+import { createFirefoxRecentHistory, createRecentDaysPreference } from './recentHistory.ts'
 
 const store = createFirefoxReadingStore(firefoxBrowser)
-const settings = document.querySelectorAll('fieldset')
+const recentHistory = createFirefoxRecentHistory(firefoxBrowser)
+const recentDays = document.querySelector<HTMLInputElement>('#recent-days')!
+const recentDaysGroup = recentDays.closest('fieldset')!
+const enableRecent = document.querySelector<HTMLButtonElement>('#enable-recent')!
+const accessStatus = document.querySelector('#recent-access-status')!
+const readingSettings = document.querySelectorAll<HTMLFieldSetElement>('fieldset[data-reading-settings]')
+const recentPreference = createRecentDaysPreference(firefoxBrowser.storage)
 const darkMode = document.querySelector<HTMLInputElement>('#dark-mode')!
 const mapleSeason = document.querySelector<HTMLSelectElement>('#maple-season')!
 const status = document.querySelector('#settings-status')!
@@ -18,10 +26,12 @@ const replacement = document.querySelector<HTMLDialogElement>('#replace-reading'
 const resetDialog = document.querySelector<HTMLDialogElement>('#confirm-reset')!
 
 mapleSeason.replaceChildren(...seasons.map(season => new Option(season, season)))
+recentDays.min = '1'
+recentDays.max = String(MAX_RECENT_DAYS)
 
 let snapshot: ReadingSnapshot | undefined
 function setControlsDisabled(disabled: boolean) {
-  settings.forEach(group => { group.disabled = disabled })
+  readingSettings.forEach(group => { group.disabled = disabled })
 }
 
 function render(next: ReadingSnapshot) {
@@ -37,6 +47,67 @@ void store.load().then(initial => {
   setControlsDisabled(false)
 }).catch(() => {
   status.textContent = 'Could not load your ReSearch settings. Reopen Preferences to try again.'
+})
+
+let lastRecentDays: number | undefined
+function renderRecentDays(days: number) {
+  lastRecentDays = days
+  recentDays.value = String(days)
+}
+
+recentPreference.subscribe(renderRecentDays)
+void recentPreference.load().then(days => {
+  if (lastRecentDays === undefined) renderRecentDays(days)
+  recentDaysGroup.disabled = false
+}).catch(() => {
+  status.textContent = 'Could not load your Recent history setting. Reopen Preferences to try again.'
+})
+
+function showHistoryAccess(allowed: boolean) {
+  enableRecent.disabled = allowed
+  accessStatus.textContent = allowed ? 'Firefox history access is enabled.' : ''
+}
+
+function refreshHistoryAccess() {
+  void recentHistory.hasPermission().then(showHistoryAccess, () => {
+    enableRecent.disabled = false
+    accessStatus.textContent = 'Could not check Firefox history access.'
+  })
+}
+
+recentHistory.subscribe(refreshHistoryAccess)
+refreshHistoryAccess()
+
+enableRecent.addEventListener('click', async () => {
+  enableRecent.disabled = true
+  accessStatus.textContent = ''
+  try {
+    showHistoryAccess(await recentHistory.requestPermission())
+  } catch (error) {
+    enableRecent.disabled = false
+    accessStatus.textContent = `Firefox could not request history access. ${error instanceof Error ? error.message : String(error)} You can also allow history access under ReSearch → Permissions in Firefox’s Add-ons Manager.`
+  }
+})
+
+recentDays.addEventListener('change', async () => {
+  const days = recentDays.valueAsNumber
+  const previous = lastRecentDays ?? DEFAULT_RECENT_DAYS
+  if (!isRecentDays(days)) {
+    renderRecentDays(previous)
+    status.textContent = `Enter a whole number from 1 to ${MAX_RECENT_DAYS} days.`
+    return
+  }
+  recentDaysGroup.disabled = true
+  status.textContent = ''
+  try {
+    await recentPreference.save(days)
+    if (lastRecentDays === previous) renderRecentDays(days)
+  } catch {
+    renderRecentDays(lastRecentDays ?? previous)
+    status.textContent = 'Could not save your Recent history setting. Try again.'
+  } finally {
+    recentDaysGroup.disabled = false
+  }
 })
 
 async function save(action: ReadingAction) {
