@@ -8,6 +8,7 @@ import httpx
 from pipeline.config import VENUES
 from pipeline.merge import normalize
 from pipeline.models import Result
+from pipeline.sources.arxiv import parse_arxiv
 from pipeline.sources.common import read, save
 
 
@@ -156,24 +157,25 @@ def add_arxiv_ids(client, papers, cache):
         url = paper["url"]
         identifier = known.get(url)
         if not identifier:
+            title_words = re.findall(r"[^\W_]+", paper["title"])[:6]
+            author_words = re.findall(r"[^\W_]+", paper["authors"][0]) if paper["authors"] else []
+            if not title_words or not author_words:
+                continue
+            query = f'ti:"{" ".join(title_words)}" AND au:"{" ".join(author_words)}"'
             try:
-                row = client.request(
-                    "https://api.semanticscholar.org/graph/v1/paper/search/match",
-                    params={"query": paper["title"], "fields": "title,authors,externalIds"},
-                ).json()
-            except (httpx.HTTPError, ValueError, TypeError):
+                response = client.request("https://export.arxiv.org/api/query", params={
+                    "search_query": query, "max_results": 5,
+                })
+                records = parse_arxiv(response.content)
+            except (httpx.HTTPError, ValueError, KeyError, AttributeError, IndexError):
                 continue
-            if not isinstance(row, dict):
+            matches = [record["id"] for record in records if record["authors"]
+                       and normalize(record["title"]) == normalize(paper["title"])
+                       and normalize(record["authors"][0]) == normalize(paper["authors"][0])]
+            if len(set(matches)) != 1:
                 continue
-            authors = row.get("authors") or []
-            identifier = (row.get("externalIds") or {}).get("ArXiv")
-            if (normalize(row.get("title") or "") != normalize(paper["title"])
-                    or not isinstance(authors, list) or not authors or not isinstance(authors[0], dict)
-                    or not paper["authors"]
-                    or normalize(authors[0].get("name") or "") != normalize(paper["authors"][0])):
-                continue
-            if not isinstance(identifier, str) or not re.fullmatch(
-                    r"(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})(?:v\d+)?", identifier, re.I):
+            identifier = matches[0]
+            if not re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})", identifier, re.I):
                 continue
             known[url] = identifier
         paper["externalIds"]["arxiv"] = identifier

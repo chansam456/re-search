@@ -59,6 +59,8 @@ class FixtureClient:
                     <entry><id>https://arxiv.org/abs/2601.09999v2</id><title>shared</title>
                     <summary>Study</summary><published>2026-01-01T00:00:00Z</published>
                     <author><name>Arxiv Author</name></author></entry></feed>''')
+            if params["search_query"].startswith("ti:"):
+                return httpx.Response(200, text='<feed xmlns="http://www.w3.org/2005/Atom"/>')
             category = params["search_query"][4:]
             if category == "cs.MA":
                 raise httpx.ReadTimeout("offline")
@@ -124,11 +126,23 @@ def test_adapters():
 def test_neurips_arxiv_link_requires_matching_title_and_author(tmp_path):
     class MatchClient:
         def request(self, url, **kwargs):
-            title = kwargs["params"]["query"]
-            author = "Lin" if title == "Matching paper" else "Someone else"
-            matched_title = "Different paper" if title == "Different title" else title
-            return httpx.Response(200, json={"title": matched_title, "authors": [{"name": author}],
-                                             "externalIds": {"ArXiv": "2501.01234"}})
+            assert url == "https://export.arxiv.org/api/query"
+            query = kwargs["params"]["search_query"]
+            assert "ti:" in query and "au:" in query
+            if "Matching paper" in query:
+                entries = [("2501.00001", "Another paper", "Lin"),
+                           ("2501.01234", "Matching paper", "Lin")]
+            elif "Different author" in query:
+                entries = [("2501.00002", "Different author", "Someone else")]
+            else:
+                entries = [("2501.00003", "Different paper", "Someone else")]
+            rows = "".join(
+                f"<entry><id>https://arxiv.org/abs/{identifier}v1</id><title>{title}</title>"
+                f"<summary>Study</summary><published>2025-01-01T00:00:00Z</published>"
+                f"<author><name>{author}</name></author></entry>"
+                for identifier, title, author in entries
+            )
+            return httpx.Response(200, text=f'<feed xmlns="http://www.w3.org/2005/Atom">{rows}</feed>')
 
     papers = [
         conferences.entry("NeurIPS", 2025, "Matching paper", ["Lin", "Lee"],

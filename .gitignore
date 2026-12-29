@@ -25,6 +25,7 @@ __pycache__/
 .DS_Store
 
 # Planning files
+.audit
 *.md
 !AGENTS.md
 !/pipeline/README.md
