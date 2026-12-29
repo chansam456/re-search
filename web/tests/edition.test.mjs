@@ -73,6 +73,7 @@ test('reuses ordered choices across reloads and aliases, then reranks missing or
 test('refreshes canonical reading metadata and preserves absent papers and graph signals', () => {
   const old = paper('old', {
     embedding: [0, 1], embeddingModel: 'test', references: ['oldRef'], title: 'Old title',
+    authors: ['Stored author'], publishedAt: '2026-12-24', tags: ['Stored topic'],
   })
   const absent = paper('absent')
   const reading = hydrateReadingSnapshot({ saved: [old, absent], finished: { old } })
@@ -84,6 +85,9 @@ test('refreshes canonical reading metadata and preserves absent papers and graph
     assert.deepEqual(item.references, ['ref'])
     assert.deepEqual(item.embedding, old.embedding)
     assert.equal(item.embeddingModel, old.embeddingModel)
+    assert.deepEqual(item.authors, ['Stored author'])
+    assert.equal(item.publishedAt, '2026-12-24')
+    assert.deepEqual(item.tags, ['Stored topic'])
   }
   assert.deepEqual(JSON.parse(JSON.stringify(refreshed.saved[1])), absent)
   assert.equal(reading.saved[0].id, 'old')

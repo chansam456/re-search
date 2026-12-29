@@ -42,7 +42,7 @@ function PaperAuthors({ paper }: { paper: Paper }) {
                   {author}
                 </button>
                 <span className="affiliation-tooltip" id={affiliationId} role="tooltip">
-                  {organizations.join(' · ')}
+                  {organizations.map(organization => organization.replace(/,\s*$/, '')).join(' · ')}
                 </span>
               </span>
             ) : author}
@@ -124,8 +124,10 @@ function PaperCard({ paper, actions, openedAt, departing }: {
   openedAt?: number
   departing?: boolean
 }) {
+  const compact = openedAt === undefined && paper.bucket === 'arxiv' &&
+    !paper.authors.length && !paper.publishedAt && !paper.tags?.length && !paper.venues?.length
   return (
-    <li className="paper" data-departing={departing || undefined}>
+    <li className="paper" data-departing={departing || undefined} data-compact={compact || undefined}>
       {(openedAt !== undefined || paper.publishedAt || paper.tags?.length || paper.venues?.length || paper.bucket) && (
         <div className="metadata">
           {!!paper.tags?.length && (
@@ -390,9 +392,17 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
   const years = [...new Set(venues.map(v => String(v.year)))].sort().reverse()
   const tracks = [...new Set(venues.map(v => v.track))]
   const formats = [...new Set(venues.flatMap(v => v.presentation ? [v.presentation] : []))]
-  const current = new Map(items.map(paper => [paper.id, paper]))
-  const bookmarked = saved.map(paper => current.get(paper.id) ?? paper)
-  const finishedPapers = Object.values(finished).map(paper => current.get(paper.id) ?? paper)
+  const current = new Map([
+    ...Object.values(pool?.papers ?? {}),
+    ...(feed?.items ?? []),
+    ...items,
+  ].map(paper => [paper.id, paper] as const))
+  const displayPaper = (paper: Paper) => {
+    const fresh = current.get(paper.id)
+    return fresh ? { ...paper, ...fresh, authors: fresh.authors.length ? fresh.authors : paper.authors } : paper
+  }
+  const bookmarked = saved.map(displayPaper)
+  const finishedPapers = Object.values(finished).map(displayPaper)
   const savedIds = new Set(saved.map(paper => paper.id))
   function paperActions(paper: Paper, recent = false) {
     const isSaved = savedIds.has(paper.id)
@@ -434,7 +444,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
     Suggested: items,
     Saved: bookmarked,
     Read: finishedPapers.toReversed(),
-    'Less like this': negative.toReversed().map(paper => current.get(paper.id) ?? paper),
+    'Less like this': negative.toReversed().map(displayPaper),
   }
   const topics = [...new Set(Object.values(paperLists).flatMap(list =>
     list.flatMap(paper => paper.tags ?? [])))].sort()

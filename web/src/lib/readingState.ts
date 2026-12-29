@@ -88,7 +88,9 @@ export function refreshReadingPapers(
     if (!fresh) return paper
     const references = fresh.references ?? paper.references
     return {
+      ...paper,
       ...fresh,
+      authors: fresh.authors.length ? fresh.authors : paper.authors,
       references: references?.map(id => canonicalId(id, aliases)),
       embedding: fresh.embedding ?? paper.embedding,
       embeddingModel: fresh.embedding ? fresh.embeddingModel : paper.embeddingModel,
