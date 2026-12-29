@@ -1,6 +1,3 @@
-RELEVANCE_WEIGHT = 60
-RECENCY_WEIGHT = 40
-
 CATEGORIES = ["cs.LG", "cs.CL", "cs.AI", "cs.CV", "cs.RO", "cs.MA"]
 VENUES = ["CVPR", "ICLR", "ICML", "NeurIPS"]
 SCHEDULE = (0, 3)

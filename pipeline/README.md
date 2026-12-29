@@ -66,8 +66,6 @@ The selector aims for 10 unique papers per bucket. When the pool allows it, conf
 | Semantic Scholar sampling | Edit `DROPOUT` and `SAMPLES` in [`config.py`](config.py). `DROPOUT` is the fraction to leave out of each sampled seed list. |
 | Recency half-lives and seed similarity | Edit `build_pool` and `score_seeds` in [`select.py`](select.py). |
 
-`RELEVANCE_WEIGHT` and `RECENCY_WEIGHT` in `config.py` belong to the older `rank_papers` helper. Adjust `SETTINGS["weights"]` to change the published edition and browser ranking.
-
 ## Preview an edition locally
 
 From the repository root, use Python 3.13 and Node.js 24, the versions used in GitHub Actions. Activate a Python virtual environment and install the dependencies. The first run may download SPECTER2 model files.
