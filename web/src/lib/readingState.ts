@@ -79,21 +79,41 @@ function canonical(papers: Paper[], aliases: Record<string, string>) {
   return [...unique.values()]
 }
 
+function mergePaper(stored: Paper, fresh: Paper): Paper {
+  return {
+    ...stored,
+    ...fresh,
+    id: stored.id,
+    authors: fresh.authors.length ? fresh.authors : stored.authors,
+    references: fresh.references ?? stored.references,
+    embedding: fresh.embedding ?? stored.embedding,
+    embeddingModel: fresh.embedding ? fresh.embeddingModel : stored.embeddingModel,
+  }
+}
+
+export function publishedPaperResolver(feed: Feed, pool: Pool | null): (paper: Paper) => Paper {
+  const current = new Map(Object.values(pool?.papers ?? {}).map(paper => [paper.id, paper] as const))
+  for (const item of feed.items) {
+    const candidate = current.get(item.id)
+    current.set(item.id, candidate ? mergePaper(candidate, item) : item)
+  }
+  const aliases = feed.aliases ?? {}
+  return paper => {
+    const fresh = current.get(canonicalId(paper.id, aliases))
+    return fresh ? mergePaper(paper, fresh) : paper
+  }
+}
+
 export function refreshReadingPapers(
-  snapshot: ReadingSnapshot, aliases: Record<string, string>, papers: Paper[],
+  snapshot: ReadingSnapshot, feed: Feed, pool: Pool | null,
 ): ReadingSnapshot {
-  const current = new Map(papers.map(paper => [paper.id, paper]))
+  const aliases = feed.aliases ?? {}
+  const resolve = publishedPaperResolver(feed, pool)
   function refresh(paper: Paper) {
-    const fresh = current.get(paper.id)
-    if (!fresh) return paper
-    const references = fresh.references ?? paper.references
-    return {
-      ...paper,
+    const fresh = resolve(paper)
+    return fresh === paper ? paper : {
       ...fresh,
-      authors: fresh.authors.length ? fresh.authors : paper.authors,
-      references: references?.map(id => canonicalId(id, aliases)),
-      embedding: fresh.embedding ?? paper.embedding,
-      embeddingModel: fresh.embedding ? fresh.embeddingModel : paper.embeddingModel,
+      references: fresh.references?.map(id => canonicalId(id, aliases)),
     }
   }
   return {
@@ -146,8 +166,7 @@ export function applyReadingAction(snapshot: ReadingSnapshot, action: ReadingAct
       return snapshot.season === action.value ? snapshot : { ...snapshot, season: action.value }
     case 'open-publication': {
       const { feed, pool } = action
-      const papers = pool ? [...feed.items, ...Object.values(pool.papers)] : feed.items
-      const next = refreshReadingPapers(snapshot, feed.aliases ?? {}, papers)
+      const next = refreshReadingPapers(snapshot, feed, pool)
       if (!pool) return next
       const items = selectEdition(feed, pool, next)
       return {

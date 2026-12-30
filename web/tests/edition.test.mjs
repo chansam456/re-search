@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { recordEdition, selectEdition } from '../src/lib/history.ts'
 import { personalize, buckets } from '../src/lib/ranking.ts'
-import { hydrateReadingSnapshot, refreshReadingPapers } from '../src/lib/readingState.ts'
+import { applyReadingAction, hydrateReadingSnapshot, refreshReadingPapers } from '../src/lib/readingState.ts'
 
 const paper = (id, extra = {}) => ({ id, title: id, authors: [], url: 'https://example.org/' + id, ...extra })
 
@@ -14,7 +14,7 @@ function fixture() {
     evidence: [{ source: bucket, method: 'recommendation' }],
   })])))
   return {
-    feed: { editionId, aliases: { oldSaved: 'scholar0', oldRead: 'conference0', oldDismissed: 'arxiv0', oldChoice: 'scholar1' } },
+    feed: { editionId, items: [], aliases: { oldSaved: 'scholar0', oldRead: 'conference0', oldDismissed: 'arxiv0', oldChoice: 'scholar1' } },
     pool: {
       editionId, lists, papers,
       settings: {
@@ -35,7 +35,7 @@ test('ranks with hydrated signals and canonical exclusions within the history wi
     negative: [paper('oldDismissed', { embedding: [1, 0], embeddingModel: 'test' })],
     editions: { '2026-12-17': [{ id: 'oldChoice' }], '2026-12-16': [{ id: 'arxiv1' }] },
   })
-  const refreshed = refreshReadingPapers(reading, feed.aliases, Object.values(pool.papers))
+  const refreshed = refreshReadingPapers(reading, feed, pool)
   const picks = selectEdition(feed, pool, refreshed)
   const expected = personalize(pool, [pool.papers.scholar0, pool.papers.conference0],
     refreshed.negative, ['scholar1', 'conference0', 'arxiv0'])
@@ -77,9 +77,9 @@ test('refreshes canonical reading metadata and preserves absent papers and graph
   })
   const absent = paper('absent')
   const reading = hydrateReadingSnapshot({ saved: [old, absent], finished: { old } })
-  const refreshed = refreshReadingPapers(reading, { old: 'current', oldRef: 'ref' }, [
-    paper('current', { title: 'Fresh title' }),
-  ])
+  const refreshed = refreshReadingPapers(reading, {
+    aliases: { old: 'current', oldRef: 'ref' }, items: [paper('current', { title: 'Fresh title' })],
+  }, null)
   for (const item of [refreshed.saved[0], refreshed.finished.current]) {
     assert.equal(item.title, 'Fresh title')
     assert.deepEqual(item.references, ['ref'])
@@ -91,4 +91,23 @@ test('refreshes canonical reading metadata and preserves absent papers and graph
   }
   assert.deepEqual(JSON.parse(JSON.stringify(refreshed.saved[1])), absent)
   assert.equal(reading.saved[0].id, 'old')
+})
+
+test('published feed metadata wins for saved and read papers without changing dismissed ranking data', () => {
+  const { feed, pool } = fixture()
+  const stored = paper('arxiv0', {
+    title: 'Stored title', authors: ['Stored Author'], embedding: [0, 1], embeddingModel: 'test',
+  })
+  const reading = hydrateReadingSnapshot({
+    saved: [stored], finished: { arxiv0: stored }, negative: [stored],
+  })
+  feed.items = [paper('arxiv0', { title: 'Feed title' })]
+  pool.papers.arxiv0 = { ...pool.papers.arxiv0, title: 'Pool title' }
+
+  const updated = applyReadingAction(reading, { type: 'open-publication', feed, pool })
+  assert.equal(updated.saved[0].title, 'Feed title')
+  assert.equal(updated.finished.arxiv0.title, 'Feed title')
+  assert.deepEqual(updated.saved[0].authors, ['Stored Author'])
+  assert.equal(updated.negative[0].title, 'Stored title')
+  assert.deepEqual(updated.negative[0].embedding, [0, 1])
 })

@@ -8,7 +8,7 @@ import { paperLinks } from './lib/papers'
 import { buckets } from './lib/ranking'
 import { loadFeed, loadCandidatePool } from './lib/feed'
 import { existingEdition } from './lib/history'
-import { hydrateReadingSnapshot } from './lib/readingState'
+import { hydrateReadingSnapshot, publishedPaperResolver } from './lib/readingState'
 import type { ReadingSnapshot, ReadingStore } from './lib/readingState'
 import { downloadReadingBackup } from './lib/readingBackup'
 import { useReadingState } from './useReadingState'
@@ -396,15 +396,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
   const years = [...new Set(venues.map(v => String(v.year)))].sort().reverse()
   const tracks = [...new Set(venues.map(v => v.track))]
   const formats = [...new Set(venues.flatMap(v => v.presentation ? [v.presentation] : []))]
-  const current = new Map([
-    ...Object.values(pool?.papers ?? {}),
-    ...(feed?.items ?? []),
-    ...items,
-  ].map(paper => [paper.id, paper] as const))
-  const displayPaper = (paper: Paper) => {
-    const fresh = current.get(paper.id)
-    return fresh ? { ...paper, ...fresh, authors: fresh.authors.length ? fresh.authors : paper.authors } : paper
-  }
+  const displayPaper = feed ? publishedPaperResolver(feed, pool ?? null) : (paper: Paper) => paper
   const bookmarked = saved.map(displayPaper)
   const finishedPapers = Object.values(finished).map(displayPaper)
   const savedIds = new Set(saved.map(paper => paper.id))
