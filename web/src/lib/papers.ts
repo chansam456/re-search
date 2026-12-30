@@ -1,3 +1,5 @@
+import { parseArxivId } from './arxivId.ts'
+
 export type Paper = {
   bucket?: Bucket
   venues?: Venue[]
@@ -54,8 +56,8 @@ export type Pool = {
 
 export function paperLinks(paper: Paper) {
   const id = paper.externalIds?.arxiv
-  const arxivUrl = id && /^(?:\d{4}\.\d{4,5}|[a-z.-]+\/\d{7})(?:v\d+)?$/i.test(id)
-    ? `https://arxiv.org/abs/${id}` : null
+  const parsed = id && parseArxivId(id)
+  const arxivUrl = parsed ? `https://arxiv.org/abs/${parsed.versionedId}` : null
   const primaryUrl = arxivUrl && (paper.bucket === 'scholar' || paper.venues?.some(venue => venue.name === 'NeurIPS'))
     ? arxivUrl : paper.url
   return { primaryUrl, arxivUrl: paper.bucket !== 'arxiv' && arxivUrl !== primaryUrl ? arxivUrl : null }

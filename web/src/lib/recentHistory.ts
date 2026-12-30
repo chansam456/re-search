@@ -1,3 +1,5 @@
+import { parseArxivId } from './arxivId.ts'
+
 export const DEFAULT_RECENT_DAYS = 30
 export const MAX_RECENT_DAYS = 365
 export const DAY_MS = 24 * 60 * 60 * 1000
@@ -92,8 +94,6 @@ export function isRecentDays(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= MAX_RECENT_DAYS
 }
 
-const paperId = /^(\d{4}\.\d{4,5}|[a-z]+(?:-[a-z]+)*(?:\.[a-z]{2})?\/\d{7})(?:v\d+)?$/i
-
 function arxivPaper(value: string) {
   try {
     const url = new URL(value)
@@ -102,7 +102,7 @@ function arxivPaper(value: string) {
     const path = /^\/(abs|pdf|html)\/(.+)$/.exec(url.pathname)
     if (!path) return
     const [, format, rawId] = path
-    const id = paperId.exec(format === 'pdf' ? rawId.replace(/\.pdf$/i, '') : rawId)?.[1]
+    const id = parseArxivId(format === 'pdf' ? rawId.replace(/\.pdf$/i, '') : rawId)?.id
     if (id) return { id, format }
   } catch {
     return

@@ -119,14 +119,18 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
     aliases = identities["aliases"]
     excluded = {aliases.get(i, i) for ids in history.values() for i in ids}
     excluded.update(aliases.get(s["id"], s["id"]) for s in seeds)
-    pool = build_pool(merged, excluded, now, topics, arxiv_categories)
+
+    def enrich_conference_abstracts(candidates):
+        print(f"Enriching abstracts for {len(candidates)} shortlisted conference candidates", flush=True)
+        conferences.add_abstracts(client, candidates, cache)
+
+    pool = build_pool(merged, excluded, now, topics, arxiv_categories,
+                      enrich_conference_abstracts=enrich_conference_abstracts)
     candidates = list(pool["papers"].values())
     if not candidates:
         raise RuntimeError("No eligible papers. Keeping the previous deployment.")
 
     vector_cache = cache / "vectors.json"
-    print(f"Enriching conference abstracts for a pool of {len(candidates)} candidates", flush=True)
-    conferences.add_abstracts(client, candidates, cache)
     print(f"Preparing embeddings for {len(candidates)} candidates and {len(seeds)} seeds", flush=True)
     enrich_embeddings(candidates + seeds, old_items + read(vector_cache, []))
     save(vector_cache, [{k: p[k] for k in ("id", "title", "summary", "embedding", "embeddingModel")}

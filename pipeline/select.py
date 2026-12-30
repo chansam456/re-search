@@ -39,7 +39,8 @@ def shortlist(papers, bucket, edition, arxiv_categories=CATEGORIES):
     return list(dict.fromkeys(p["id"] for p in ordered))[:POOL_LIMIT]
 
 
-def build_pool(merged, excluded, now, topics: dict[str, list[str]], arxiv_categories=CATEGORIES):
+def build_pool(merged, excluded, now, topics: dict[str, list[str]], arxiv_categories=CATEGORIES,
+               *, enrich_conference_abstracts=None):
     groups = {source: [] for source in SETTINGS["weights"]}
     for paper in merged.values():
         if paper["id"] in excluded:
@@ -47,7 +48,16 @@ def build_pool(merged, excluded, now, topics: dict[str, list[str]], arxiv_catego
         paper["tags"] = match_topics(paper, topics)
         for source in {e["source"] for e in paper["evidence"]}:
             groups[source].append(paper)
-    lists = {name: shortlist(group, name, now.date().isoformat(), arxiv_categories)
+    edition = now.date().isoformat()
+    if enrich_conference_abstracts and groups["conference"]:
+        # Bound proceedings requests by the preliminary conference shortlist.
+        preliminary = shortlist(groups["conference"], "conference", edition)
+        candidates = [merged[identifier] for identifier in preliminary]
+        enrich_conference_abstracts(candidates)
+        for paper in candidates:
+            paper["tags"] = match_topics(paper, topics)
+
+    lists = {name: shortlist(group, name, edition, arxiv_categories)
              for name, group in groups.items()}
     papers = {}
     for source, ids in lists.items():
