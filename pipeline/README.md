@@ -27,18 +27,18 @@ flowchart LR
     A[Retrieve arXiv, Semantic Scholar, and conference records] --> B[Merge identities and build candidate pool]
     B --> C[Rank and select an edition]
     C --> D[Resolve NeurIPS arXiv IDs]
-    D --> E[Fetch arXiv authors for selected papers with an arXiv ID]
+    D --> E[Fetch arXiv metadata for selected papers with an arXiv ID]
     E --> F[Check author affiliations]
     F --> G[Check citations]
     G --> I[Publish feed and candidate pool]
-    E -->|No matching arXiv record| H[Keep source authors]
+    E -->|No matching arXiv record| H[Keep source metadata]
     H --> F
 ```
 
 1. [Merge records](merge.py) that share an external identifier or have a matching normalized title and first author with compatible identifiers. Keep the source evidence and stable paper IDs across editions.
 2. [Build shortlists](select.py) after excluding seeds and papers published in the shared feed in the previous 90 days. Tag titles and abstracts using the profile's keywords. Keep up to 50 candidates per bucket. arXiv prioritizes new arrivals and rotates through categories. Conference lists give each venue room in the shortlist. Semantic Scholar favors papers with recommendation or citation evidence.
 3. Fill in missing abstracts for shortlisted proceedings papers where available, then [embed](embeddings.py) each candidate and seed. The pipeline downloads the SPECTER2 base model and retrieval adapter from Hugging Face and runs them locally on the title and abstract. It stores each 768-dimensional vector as compact integers and reuses it when the paper text and model match. Without a usable embedding, a paper can still rank using its other signals.
-4. Rank and select the edition. After selection, resolve missing NeurIPS arXiv IDs and read arXiv authors for selected papers with verified IDs. The pipeline then looks up citation links for the candidate pool through Semantic Scholar and attempts to extract missing author affiliations for selected papers from their PDFs.
+4. Rank and select the edition. After selection, resolve missing NeurIPS arXiv IDs and read arXiv metadata for selected papers with verified IDs. Matched NeurIPS papers use the arXiv abstract and author list in the published feed. If that fetch fails, they keep the proceedings metadata. The pipeline then looks up citation links for the candidate pool through Semantic Scholar and attempts to extract missing author affiliations for selected papers from their PDFs.
 
 ## How scoring works
 

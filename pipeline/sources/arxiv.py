@@ -73,7 +73,7 @@ def parse_arxiv(xml: bytes) -> list[dict]:
     return papers
 
 
-def enrich_authors(client, papers):
+def enrich_metadata(client, papers):
     by_id = {}
     for paper in papers:
         identifier = paper.get("externalIds", {}).get("arxiv")
@@ -92,6 +92,8 @@ def enrich_authors(client, papers):
         for paper in by_id.get(record["id"], []):
             if not record["authors"] or normalize(record["title"]) != normalize(paper["title"]):
                 continue
+            if any(venue["name"] == "NeurIPS" for venue in paper.get("venues", [])) and record["summary"].strip():
+                paper["summary"] = record["summary"].strip()
             if paper["authors"] != record["authors"]:
                 paper["authors"] = record["authors"]
                 paper.pop("authorAffiliations", None)

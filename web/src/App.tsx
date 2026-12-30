@@ -4,6 +4,7 @@ import Maple from './Maple'
 import { seasons } from './lib/reading-tree/leaves.js'
 
 import type { Paper, Feed, Bucket, Pool } from './lib/papers'
+import { paperLinks } from './lib/papers'
 import { buckets } from './lib/ranking'
 import { loadFeed, loadCandidatePool } from './lib/feed'
 import { existingEdition } from './lib/history'
@@ -125,6 +126,7 @@ function PaperCard({ paper, actions, openedAt, departing, read }: {
   departing?: boolean
   read?: boolean
 }) {
+  const { primaryUrl } = paperLinks(paper)
   const compact = openedAt === undefined && paper.bucket === 'arxiv' &&
     !paper.authors.length && !paper.publishedAt && !paper.tags?.length && !paper.venues?.length
   return (
@@ -153,7 +155,8 @@ function PaperCard({ paper, actions, openedAt, departing, read }: {
                 </span>
               )}
               {paper.venues?.map(venue => (
-                <a className="source-chip" data-source="conference" key={venue.url} href={venue.url}>
+                <a className="source-chip" data-source="conference" key={venue.url}
+                  href={venue.name === 'NeurIPS' ? primaryUrl : venue.url}>
                   {venue.name} {venue.year} · {venue.track}{venue.presentation && ` · ${venue.presentation}`}
                 </a>
               ))}
@@ -161,7 +164,7 @@ function PaperCard({ paper, actions, openedAt, departing, read }: {
           )}
         </div>
       )}
-      <h3><a href={paper.url}>{paper.title}</a></h3>
+      <h3><a href={primaryUrl}>{paper.title}</a></h3>
       {!!paper.authors.length && <PaperAuthors paper={paper} />}
       {actions}
     </li>
@@ -408,7 +411,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
   function paperActions(paper: Paper, recent = false) {
     const isSaved = savedIds.has(paper.id)
     const isRead = Object.hasOwn(finished, paper.id)
-    const arxivId = paper.externalIds?.arxiv
+    const { primaryUrl, arxivUrl } = paperLinks(paper)
     return (
       <div className="paper-actions">
         <button className="paper-control" type="button" disabled={!snapshot} aria-pressed={isSaved}
@@ -425,10 +428,9 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
           <button className="paper-control" type="button" aria-haspopup="dialog"
             onClick={() => setAbstractPaper(paper)}>Abstract</button>
         )}
-        <a href={paper.url} target="_blank" rel="noreferrer">Source <span aria-hidden="true">↗</span></a>
-        {paper.bucket !== 'arxiv' && arxivId &&
-          /^(?:\d{4}\.\d{4,5}|[a-z.-]+\/\d{7})(?:v\d+)?$/i.test(arxivId) && (
-            <a href={`https://arxiv.org/abs/${arxivId}`} target="_blank" rel="noreferrer">
+        <a href={primaryUrl} target="_blank" rel="noreferrer">Source <span aria-hidden="true">↗</span></a>
+        {arxivUrl && (
+            <a href={arxivUrl} target="_blank" rel="noreferrer">
               arXiv <span aria-hidden="true">↗</span>
             </a>
           )}

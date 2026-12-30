@@ -158,7 +158,7 @@ def test_neurips_arxiv_link_requires_matching_title_and_author(tmp_path):
     assert papers[2]["externalIds"] == {}
 
 
-def test_arxiv_authors_replace_stale_names_only_for_matching_records():
+def test_arxiv_metadata_replaces_abstract_and_stale_names_only_for_matching_records():
     class AtomClient:
         def request(self, url, **kwargs):
             assert kwargs["params"]["id_list"] == "2501.00001,2501.00002,2501.00003"
@@ -172,28 +172,37 @@ def test_arxiv_authors_replace_stale_names_only_for_matching_records():
 
     papers = [
         {"id": "one", "bucket": "conference", "title": "Matching paper", "authors": ["Old Author"],
+         "summary": "Proceedings abstract", "venues": [{"name": "NeurIPS"}],
          "externalIds": {"arxiv": "2501.00001"}, "authorAffiliations": [["Old University"]],
          "affiliationsAttemptedAt": "2025-01-01T00:00:00Z"},
-        {"id": "two", "bucket": "scholar", "title": "Different paper", "authors": ["Source Author"],
+        {"id": "two", "bucket": "scholar", "title": "Another paper", "authors": ["Source Author"],
+         "summary": "Source abstract",
          "externalIds": {"arxiv": "2501.00002"}},
         {"id": "three", "bucket": "conference", "title": "Missing paper", "authors": ["Source Author"],
+         "summary": "Missing abstract",
          "externalIds": {"arxiv": "2501.00003"}},
     ]
-    arxiv.enrich_authors(AtomClient(), papers)
+    arxiv.enrich_metadata(AtomClient(), papers)
     assert papers[0]["authors"] == ["New Author"]
+    assert papers[0]["summary"] == "Summary"
     assert "authorAffiliations" not in papers[0] and "affiliationsAttemptedAt" not in papers[0]
-    assert papers[1]["authors"] == papers[2]["authors"] == ["Source Author"]
+    assert papers[1]["authors"] == ["Wrong Match"]
+    assert papers[2]["authors"] == ["Source Author"]
+    assert papers[1]["summary"] == "Source abstract"
+    assert papers[2]["summary"] == "Missing abstract"
 
 
-def test_arxiv_author_lookup_failure_keeps_source_names():
+def test_arxiv_metadata_lookup_failure_keeps_source_names_and_abstract():
     class OfflineClient:
         def request(self, url, **kwargs):
             raise httpx.ReadTimeout("offline")
 
     paper = {"id": "one", "bucket": "scholar", "title": "Paper", "authors": ["Source Author"],
+             "summary": "Source abstract",
              "externalIds": {"arxiv": "2501.00001"}}
-    arxiv.enrich_authors(OfflineClient(), [paper])
+    arxiv.enrich_metadata(OfflineClient(), [paper])
     assert paper["authors"] == ["Source Author"]
+    assert paper["summary"] == "Source abstract"
 
 
 def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch):
