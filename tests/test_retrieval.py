@@ -10,7 +10,7 @@ from pipeline import __main__ as refresh
 from pipeline.config import CATEGORIES
 from pipeline.merge import merge_candidates
 from pipeline.profile import DEFAULT_PROFILE, load_topics
-from pipeline.sources import arxiv, conferences, cvpr, openreview, pmlr, semantic_scholar
+from pipeline.sources import arxiv, conferences, cvpr, openreview, pmlr, semantic_scholar, virtual_program
 from pipeline.sources.common import read
 
 NOW = datetime(2026, 12, 24, 14, 17, tzinfo=timezone.utc)
@@ -90,6 +90,8 @@ class FixtureClient:
                               venueid=venue, venue="Poster" if i else "Withdrawn")
                 notes.append({"id": venue + str(i), "content": {k: {"value": v} for k, v in fields.items()}})
             return httpx.Response(200, json={"notes": notes, "count": len(notes)})
+        if "/static/virtual/data/" in url:
+            raise httpx.ReadTimeout("fixture has no program export")
         if "thecvf" in url:
             return httpx.Response(200, text="".join(
                 f'<dt class="ptitle"><a href="/content/CVPR2026/html/{i}.html">CVPR {i}</a></dt>'
@@ -100,7 +102,7 @@ class FixtureClient:
                 return httpx.Response(200, text="".join(
                     f'<p class="title">ICML {i}</p><span class="authors">Ali, Bo</span>'
                     f'<p class="links"><a href="{i}.html">abs</a></p>' for i in range(100)))
-            return httpx.Response(200, text='<a href="/v306/">Proceedings of ICML 2026</a>')
+            return httpx.Response(200, text='<li><a href="/v306/"><b>Volume 306</b></a> Proceedings of ICML 2026</li>')
         if "neurips.cc" in url:
             if "vol38" in url:
                 return httpx.Response(200, text='<li><a href="p-Abstract.html">Paper</a> Lin, Lee Main Conference Track</li>')
@@ -131,6 +133,64 @@ def test_adapters():
     assert pmlr.fetch(client, 2026)[0]["url"].endswith("/v306/0.html")
     assert conferences.neurips(client, 2025)[0]["authors"] == ["Lin", "Lee"]
     assert len(openreview.fetch(client, 2026, "ICLR")) == 100
+
+
+def test_cvpr_2026_mirror_requires_complete_main_proceedings(monkeypatch):
+    proceedings = "https://openaccess.thecvf.com/content/CVPR2026/html/Paper.html"
+
+    class MirrorClient:
+        def request(self, url):
+            assert url == cvpr.MIRROR_URL
+            return httpx.Response(200, json=[{
+                "title": "A conference paper", "authors": "Jane Doe; Alex Lee",
+                "cvf_html": proceedings, "abstract": "Paper abstract",
+                "poster_url": "https://cvpr.thecvf.com/virtual/2026/poster/10",
+            }])
+
+    client = MirrorClient()
+    assert cvpr.fetch_mirror(client, 2025) == []
+    with pytest.raises(ValueError, match="incomplete CVPR 2026 mirror"):
+        cvpr.fetch_mirror(client, 2026)
+    monkeypatch.setattr(cvpr, "MIRROR_PAPER_COUNT", 1)
+    paper, = cvpr.fetch_mirror(client, 2026)
+    assert paper["id"] == "CVPR:2026:/content/CVPR2026/html/Paper.html"
+    assert paper["url"] == "https://cvpr.thecvf.com/virtual/2026/poster/10"
+    assert paper["authors"] == ["Jane Doe", "Alex Lee"]
+    assert paper["summary"] == "Paper abstract"
+
+
+def test_virtual_program_rejects_partial_export_and_preserves_paper_identity():
+    class ProgramClient:
+        def request(self, url):
+            if url.endswith("-abstracts.json"):
+                return httpx.Response(200, json={"10": "Paper abstract"})
+            event = {
+                "id": 10, "name": "A conference paper", "eventtype": "Poster",
+                "authors": [{"fullname": "Jane Doe"}], "virtualsite_url": "/virtual/2026/poster/10",
+                "paper_url": "https://openreview.net/forum?id=abc", "decision": "Accept (Oral)",
+            }
+            if "cvpr-2026" in url:
+                return httpx.Response(200, json={"count": 5300, "next": "page2", "results": [event]})
+            if "cvpr-2025" in url:
+                event.update(virtualsite_url="/virtual/2025/poster/10", paper_url="",
+                             paper_pdf_url="https://openaccess.thecvf.com/content/CVPR2025/html/Paper.html")
+            return httpx.Response(200, json={"count": 2, "next": None,
+                                            "results": [event, {**event, "eventtype": "Oral"}]})
+
+    client = ProgramClient()
+    with pytest.raises(ValueError, match="incomplete CVPR program export"):
+        virtual_program.fetch(client, 2026, "CVPR")
+    paper, = virtual_program.fetch(client, 2026, "ICLR")
+    assert paper["id"] == "openreview:abc"
+    assert paper["url"] == "https://iclr.cc/virtual/2026/poster/10"
+    assert paper["pdfUrl"] == "https://openreview.net/pdf?id=abc"
+    assert paper["authors"] == ["Jane Doe"]
+    assert paper["summary"] == "Paper abstract"
+    assert paper["venues"][0]["presentation"] == "oral"
+    cvpr_paper, = virtual_program.fetch(client, 2025, "CVPR")
+    assert cvpr_paper["id"] == "CVPR:2025:/content/CVPR2025/html/Paper.html"
+    assert cvpr_paper["url"] == "https://cvpr.thecvf.com/virtual/2025/poster/10"
+    assert cvpr_paper["pdfUrl"].endswith("/CVPR2025/papers/Paper.pdf")
 
 
 def test_neurips_arxiv_link_requires_matching_title_and_author(tmp_path):

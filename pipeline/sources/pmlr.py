@@ -5,7 +5,7 @@ from pipeline.sources.conferences import Elements, entry
 
 def fetch(client, year):
     base = "https://proceedings.mlr.press/"
-    index = Elements(client.request(base).text, {"a"})
+    index = Elements(client.request(base).text, {"li", "a"})
     volume = next((links[0] for _, _, text, links in index.rows
                    if links and text.endswith(f"Proceedings of ICML {year}")), None)
     if not volume:

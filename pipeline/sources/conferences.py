@@ -80,11 +80,11 @@ def neurips(client, year):
 
 
 def retrieve(client, now, cache):
-    from pipeline.sources import cvpr, openreview, pmlr
+    from pipeline.sources import cvpr, openreview, pmlr, virtual_program
 
     result = Result()
-    loaders = {"CVPR": [cvpr.fetch], "ICML": [pmlr.fetch, openreview.fetch],
-               "ICLR": [openreview.fetch], "NeurIPS": [openreview.fetch, neurips]}
+    loaders = {"CVPR": [cvpr.fetch, cvpr.fetch_mirror, virtual_program.fetch], "ICML": [pmlr.fetch, openreview.fetch],
+               "ICLR": [virtual_program.fetch, openreview.fetch], "NeurIPS": [openreview.fetch, neurips]}
     for venue in VENUES:
         path = cache / f"{venue}.json"
         old = read(path, {})
@@ -95,7 +95,7 @@ def retrieve(client, now, cache):
             for year in range(now.year, max(now.year - 3, old.get("year", 0) - 1), -1):
                 for loader in loaders[venue]:
                     try:
-                        if loader is openreview.fetch:
+                        if loader in (openreview.fetch, virtual_program.fetch):
                             rows = loader(client, year, venue)
                         else:
                             rows = loader(client, year)
