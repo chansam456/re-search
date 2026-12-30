@@ -52,9 +52,12 @@ def paper_record(row):
     return paper
 
 
-def retrieve(client, now, cache, baseline=False):
+def load_legacy_seeds():
+    return read(Path(__file__).parents[1] / "seeds.json", [])
+
+
+def retrieve(client, now, cache, config, baseline=False):
     edition = now.date().isoformat()
-    config = read(Path(__file__).parents[1] / "seeds.json", [])
     result = Result()
     resolved = read(cache / "seeds.json", {})
     missing = [seed for seed in config if seed["id"] not in resolved]

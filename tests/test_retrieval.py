@@ -108,9 +108,10 @@ class FixtureClient:
                 return httpx.Response(200, text='<li><a href="p-Abstract.html">Paper</a> Lin, Lee Main Conference Track</li>')
             return httpx.Response(200, text='<a href="/paper/2025/vol38-main-conference">Main Conference</a>')
         if url.endswith("/batch"):
+            requested = set(kwargs["json"]["ids"])
             return httpx.Response(200, json=[dict(paperId=f"seed{i}", title=s["title"],
                 externalIds={"ArXiv": s["id"]}, abstract="seed", authors=[{"name": "Ali"}])
-                for i, s in enumerate(FIXTURE_SEEDS)])
+                for i, s in enumerate(FIXTURE_SEEDS) if "ARXIV:" + s["id"] in requested])
         if "recommendations" in url:
             self.samples.append(kwargs["json"]["positivePaperIds"])
             return httpx.Response(200, json={"recommendedPapers": [self.record(f"rec{i}") for i in range(50)]})
@@ -317,15 +318,20 @@ def test_empty_refresh_preserves_site(tmp_path, monkeypatch):
     assert path.read_text() == "previous"
 
 
-def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch):
+def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch, scholar_seeds):
     profile = tmp_path / "custom.toml"
-    profile.write_text('arxiv_categories = ["cs.RO"]\n[topics]\n"Robot study 59" = ["robot manipulation 59"]\n')
+    profile.write_text(
+        'arxiv_categories = ["cs.RO"]\n'
+        '[topics]\n"Robot study 59" = ["robot manipulation 59"]\n'
+        '[[seed_papers]]\nid = "2501.00001"\ntitle = "Seed paper 1"\n'
+    )
     path = tmp_path / "feed.json"
     monkeypatch.setattr(sys, "argv", [
         "pipeline", "--bootstrap", "--edition", NOW.date().isoformat(),
         "--profile", str(profile), "--out", str(path), "--cache", str(tmp_path / "cache"),
     ])
-    monkeypatch.setattr(refresh, "Client", lambda http: FixtureClient())
+    client = FixtureClient()
+    monkeypatch.setattr(refresh, "Client", lambda http: client)
     for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
         monkeypatch.setattr(refresh, name, lambda *args: None)
 
@@ -337,6 +343,35 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch)
     assert set(read(path.with_name("state.json"), {})["checkpoints"]) == {"cs.RO"}
     assert pool["papers"]["2612.00059"]["tags"] == ["Robot study 59"]
     assert pool["papers"]["2612.00000"]["tags"] == []
+    assert client.samples == [["seed0"]]
+
+
+def test_cli_default_profile_falls_back_to_legacy_seeds_until_cleared(tmp_path, monkeypatch, scholar_seeds):
+    profile = tmp_path / "default.toml"
+    profile.write_text('[topics]\nRobotics = ["robot manipulation"]\n')
+    path = tmp_path / "feed.json"
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(refresh, "DEFAULT_PROFILE", profile)
+    monkeypatch.setattr(sys, "argv", [
+        "pipeline", "--bootstrap", "--edition", NOW.date().isoformat(),
+        "--out", str(path), "--cache", str(cache),
+    ])
+    client = FixtureClient()
+    monkeypatch.setattr(refresh, "Client", lambda http: client)
+    for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
+        monkeypatch.setattr(refresh, name, lambda *args: None)
+
+    refresh.main()
+    assert read(path, {})["counts"]["scholar"] == 10
+    assert [len(sample) for sample in client.samples] == [6, 6, 6]
+    client.samples.clear()
+    profile.write_text('seed_papers = []\n[topics]\nRobotics = ["robot manipulation"]\n')
+
+    refresh.main()
+    feed = read(path, {})
+    assert feed["sourceStatus"]["scholar"] == "disabled"
+    assert feed["counts"]["scholar"] == 0
+    assert client.samples == []
 
 
 def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch, scholar_seeds):

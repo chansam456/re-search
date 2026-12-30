@@ -30,6 +30,12 @@ def test_profile_requires_a_topic_table_with_names_and_keywords(tmp_path, conten
     "[topics]\nRL = []",
     'arxiv_categories = []\n[topics]\nRL = ["GRPO"]',
     'arxiv_categories = ["cs.LG OR cat:cs.CL"]\n[topics]\nRL = ["GRPO"]',
+    'seed_papers = "2501.00001"\n[topics]\nRL = ["GRPO"]',
+    'seed_papers = ["2501.00001"]\n[topics]\nRL = ["GRPO"]',
+    'seed_papers = [{id = "2501.00001"}]\n[topics]\nRL = ["GRPO"]',
+    'seed_papers = [{id = "2501.00001v2", title = "Seed paper"}]\n[topics]\nRL = ["GRPO"]',
+    'seed_papers = [{id = "2501.00001", title = " "}]\n[topics]\nRL = ["GRPO"]',
+    'seed_papers = [{id = "2501.00001", title = "Seed paper"}, {id = "2501.00001", title = "Duplicate"}]\n[topics]\nRL = ["GRPO"]',
 ])
 def test_cli_rejects_invalid_profile_before_reading_previous_feed(tmp_path, monkeypatch, capsys, contents):
     profile = tmp_path / "invalid.toml"

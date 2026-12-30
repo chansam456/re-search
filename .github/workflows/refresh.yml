@@ -22,10 +22,15 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pages: read
 
     steps:
       - name: Check out the repository
         uses: actions/checkout@v6
+
+      - name: Read GitHub Pages configuration
+        id: pages
+        uses: actions/configure-pages@v5
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -66,7 +71,7 @@ jobs:
         env:
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
         if: ${{ inputs.bootstrap }}
-        run: python -m pipeline --profile profiles/computer-vision.toml --bootstrap --out web/public/data/feed.json
+        run: python -m pipeline --bootstrap --out web/public/data/feed.json
 
       - name: Refresh the published feed
         if: ${{ !inputs.bootstrap }}
@@ -74,18 +79,18 @@ jobs:
           mkdir -p .local
           curl --fail --silent --show-error --location \
             --retry 3 --max-time 60 \
-            "https://chansam456.github.io/re-search/data/feed.json?run=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            "${PAGES_URL%/}/data/feed.json?run=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
             --output .local/previous.json
           if python -c "import json,sys; sys.exit(json.load(open('.local/previous.json')).get('schemaVersion') != 2)"; then
             curl --fail --silent --show-error --location --retry 3 --max-time 60 \
-              "https://chansam456.github.io/re-search/data/state.json?run=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+              "${PAGES_URL%/}/data/state.json?run=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
               --output .local/state.json
           fi
           python -m pipeline \
-            --profile profiles/computer-vision.toml \
             --previous .local/previous.json \
             --out web/public/data/feed.json
         env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
 
       - name: Compare against fixed seeds for four editions
@@ -94,8 +99,8 @@ jobs:
         env:
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
         run: |
-          if python -c "import json,sys; s=json.load(open('web/public/data/state.json')); sys.exit(s['editionId'] not in s['comparisonEditions'])"; then
-            python -m pipeline --profile profiles/computer-vision.toml --baseline --previous .local/previous.json
+          if python -c "import json,sys; s=json.load(open('web/public/data/state.json')); f=json.load(open('web/public/data/feed.json')); sys.exit(f['sourceStatus']['scholar'] == 'disabled' or s['editionId'] not in s['comparisonEditions'])"; then
+            python -m pipeline --baseline --previous .local/previous.json
           fi
 
       - name: Save comparison for review
@@ -107,8 +112,10 @@ jobs:
           include-hidden-files: true
 
       - name: Build the website
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: |
-          npm --prefix web run build
+          npm --prefix web run build -- --base "${PAGES_BASE_PATH%/}/"
           diff -qr web/public/data web/dist/data
 
       - name: Upload the built website

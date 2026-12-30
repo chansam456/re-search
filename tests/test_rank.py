@@ -1,17 +1,18 @@
 from datetime import datetime, timezone
 
 from pipeline.config import POOL_LIMIT
-from pipeline.profile import DEFAULT_PROFILE, load_topics
 from pipeline.rank import match_topics
 from pipeline.select import build_pool
 
 
-TOPICS = load_topics(DEFAULT_PROFILE)
-
-
 def test_match_topics_normalizes_whitespace_and_counts_each_topic_once():
+    topics = {
+        "Reinforcement Learning": ["GRPO", "RLVR"],
+        "Efficient Architectures": ["linear attention"],
+        "Language Models": ["LLM"],
+    }
     paper = {"title": "grpo and RLVR", "summary": "Linear\nattention for LLMware"}
-    assert match_topics(paper, TOPICS) == ["Reinforcement Learning", "Efficient Architectures"]
+    assert match_topics(paper, topics) == ["Reinforcement Learning", "Efficient Architectures"]
 
 
 def test_conference_abstracts_change_ranking_with_a_bounded_fetch():

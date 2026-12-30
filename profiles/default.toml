@@ -1,8 +1,21 @@
+arxiv_categories = ["cs.CV", "cs.GR"]
+seed_papers = []
+
+# To add seeds, remove the empty list above and uncomment or replace these tables.
+# [[seed_papers]]
+# id = "2010.11929"
+# title = "An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale"
+#
+# [[seed_papers]]
+# id = "2005.12872"
+# title = "End-to-End Object Detection with Transformers"
+
 [topics]
-"Reinforcement Learning" = ["reinforcement learning", "RLVR", "GRPO", "reward hacking", "policy optimization"]
-"Language Models" = ["large language models", "LLM", "post-training", "knowledge distillation"]
-"Efficient Architectures" = ["linear attention", "state space models", "recurrent memory", "hybrid architectures"]
-"Personalization" = ["personalization", "adaptive learning", "human feedback"]
-"Robotics" = ["imitation learning", "robotics", "robot manipulation", "visuomotor"]
-"Multi-agent learning" = ["multi-agent", "multiagent", "cooperative learning"]
-"Computer vision" = ["computer vision", "image generation", "vision-language", "object detection"]
+"Recognition and Detection" = ["image classification", "object recognition", "object detection", "open-vocabulary detection", "visual recognition"]
+"Segmentation" = ["semantic segmentation", "instance segmentation", "panoptic segmentation", "interactive segmentation"]
+"Video Understanding" = ["object tracking", "action recognition", "video understanding", "optical flow", "temporal action localization"]
+"3D Vision" = ["3D reconstruction", "depth estimation", "structure from motion", "point cloud", "neural radiance fields", "Gaussian splatting"]
+"Image and Video Generation" = ["image generation", "video generation", "image editing", "text-to-image", "text-to-video"]
+"Image Restoration" = ["image restoration", "super-resolution", "image denoising", "image deblurring", "image inpainting"]
+"Vision-Language" = ["vision-language", "visual question answering", "visual grounding", "image captioning", "image-text retrieval"]
+"Visual Representation Learning" = ["visual representation learning", "vision foundation model", "vision transformer", "masked image modeling", "visual self-supervision"]

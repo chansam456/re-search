@@ -27,7 +27,7 @@ else
     history=(--bootstrap)
 fi
 
-"$python" -u -m pipeline --profile profiles/computer-vision.toml "${history[@]}" --out "$stage/feed.json"
+"$python" -u -m pipeline "${history[@]}" --out "$stage/feed.json"
 
 echo "Checking the generated edition before updating the local preview"
 "$python" - "$stage" "$data_dir" "$allow_partial" <<'PY'
@@ -43,12 +43,14 @@ feed = json.loads(feed_path.read_text())
 items = feed["items"]
 counts = Counter(paper["bucket"] for paper in items)
 sources = {"arxiv": 10, "scholar": 10, "conference": 10}
+if feed["sourceStatus"]["scholar"] == "disabled":
+    sources["scholar"] = 0
 print("Selected:", ", ".join(f"{source} {counts[source]}" for source in sources))
 if (not items or len({paper["id"] for paper in items}) != len(items)
         or any(source not in sources or count > sources[source] for source, count in counts.items())):
     sys.exit("Invalid edition allocation. The local preview was not updated.")
-if counts != sources and not allow_partial:
-    sys.exit("Expected 30 unique papers, 10 per source. The local preview was not updated.")
+if any(counts[source] != expected for source, expected in sources.items()) and not allow_partial:
+    sys.exit(f"Expected {sources}. The local preview was not updated.")
 
 required = [feed["candidateUrl"], "state.json", *feed["archives"].values()]
 missing = [name for name in required if not (stage / name).is_file()]

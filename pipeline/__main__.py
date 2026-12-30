@@ -31,10 +31,12 @@ def edition_time(now, override=None):
     return scheduled
 
 
-def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORIES):
+def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORIES, seed_papers=None):
+    if seed_papers is None:
+        seed_papers = semantic_scholar.load_legacy_seeds()
     sources = {
         "arxiv": lambda: arxiv.retrieve(client, now, state.get("checkpoints", {}), arxiv_categories),
-        "scholar": lambda: semantic_scholar.retrieve(client, now, cache, baseline),
+        "scholar": lambda: semantic_scholar.retrieve(client, now, cache, seed_papers, baseline),
         "conference": lambda: conferences.retrieve(client, now, cache),
     }
     records = []
@@ -42,6 +44,11 @@ def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORI
     statuses = {}
     seeds = []
     for name, fetch in sources.items():
+        if name == "scholar" and seed_papers == []:
+            state["samples"] = []
+            statuses[name] = "disabled"
+            print("scholar: disabled (no seed papers)", flush=True)
+            continue
         print(f"{name}: starting retrieval", flush=True)
         try:
             result = fetch()
@@ -95,7 +102,7 @@ def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORI
 
 
 def publish(output, now, previous, state, cache, client, baseline=False, *,
-            topics: dict[str, list[str]], arxiv_categories=CATEGORIES):
+            topics: dict[str, list[str]], arxiv_categories=CATEGORIES, seed_papers=None):
     edition = now.date().isoformat()
     print(f"Building edition {edition}", flush=True)
     identities = state.setdefault("identities", {})
@@ -106,7 +113,7 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
         state["history"] = {previous["generatedAt"][:10]: [p["id"] for p in legacy]}
     cutoff = (now - timedelta(days=HISTORY_DAYS)).date().isoformat()
     history = {day: ids for day, ids in state.get("history", {}).items() if cutoff <= day < edition}
-    records, statuses, seeds = collect(client, now, cache, state, baseline, arxiv_categories)
+    records, statuses, seeds = collect(client, now, cache, state, baseline, arxiv_categories, seed_papers)
     print(f"Merging and shortlisting {len(records)} retrieved records", flush=True)
     merge_candidates(seeds, identities)
     merged = merge_candidates(records, identities)
@@ -225,11 +232,11 @@ def main():
     parser.add_argument("--edition")
     parser.add_argument("--cache", type=Path, default=Path(".local/retrieval"))
     parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE,
-                        help="TOML topic and arXiv category profile (default: profiles/default.toml)")
+                        help="TOML research profile with topics, arXiv categories, and seeds (default: profiles/default.toml)")
     parser.add_argument("--baseline", action="store_true", help="Run a fixed-seed comparison outside the site")
     args = parser.parse_args()
     try:
-        topics, arxiv_categories = load_profile(args.profile)
+        profile = load_profile(args.profile)
     except (OSError, ValueError) as error:
         parser.error(f"invalid --profile {args.profile}: {error}")
     now = edition_time(datetime.now(timezone.utc), args.edition)
@@ -257,7 +264,7 @@ def main():
         args.cache = baseline_cache
     with httpx.Client(timeout=30, follow_redirects=True) as http:
         publish(args.out, now, previous, state, args.cache, Client(http), args.baseline,
-                topics=topics, arxiv_categories=arxiv_categories)
+                topics=profile.topics, arxiv_categories=profile.arxiv_categories, seed_papers=profile.seed_papers)
     if args.baseline:
         compare(published_path, args.out, Path(".local/comparison.json"))
 

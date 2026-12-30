@@ -1,17 +1,18 @@
 # Set up a research profile
 
-A profile sets which arXiv categories ReSearch fetches and which keywords it uses to tag papers. Topic matches influence shortlisting and ranking. Conference sources stay fixed across profiles, and Semantic Scholar recommendations use the [seed paper list](../pipeline/seeds/README.md).
+A profile sets which arXiv categories ReSearch fetches, which keywords it uses to tag papers, and which seed papers guide Semantic Scholar recommendations. Topic matches influence shortlisting and ranking. Conference sources stay fixed across profiles.
 
 ## Choose a profile
 
-The pipeline loads [`default.toml`](default.toml) unless you pass `--profile`. You can also start with [robotics](robotics.toml), [computer vision](computer-vision.toml), [NLP](nlp.toml), or [astrophysics](astrophysics.toml).
+[`default.toml`](default.toml) starts with Computer Vision topics and the `cs.CV` and `cs.GR` arXiv categories. Edit it to configure local and GitHub Actions refreshes. To preview a different profile, pass `--profile` to the pipeline. You can start with [robotics](robotics.toml), [computer vision](computer-vision.toml), [NLP](nlp.toml), or [astrophysics](astrophysics.toml).
 
 ## Create or edit a profile
 
-Copy the closest profile to a new `.toml` file under `profiles/`, such as `profiles/my-profile.toml`. Use `arxiv_categories` for category IDs and `[topics]` for the labels and phrases you want to match.
+Use `arxiv_categories` for category IDs and `[topics]` for the labels and phrases you want to match. For Semantic Scholar recommendations, add seed tables as shown in the [seed paper setup guide](../pipeline/seeds/README.md).
 
 ```toml
 arxiv_categories = ["cs.RO", "cs.CV"]
+seed_papers = []
 
 [topics]
 "Robot Manipulation" = ["robot manipulation", "dexterous grasping"]
@@ -37,4 +38,4 @@ The pipeline validates the profile before fetching papers. Open `.local/profile-
 
 ## Use the profile in GitHub Actions
 
-Commit the profile and add `--profile profiles/my-profile.toml` to each `python -m pipeline` command in the [refresh workflow](../.github/workflows/refresh.yml). Use the same profile for the first feed, normal refreshes, and the fixed-seed comparison. To change the default profile instead, edit `profiles/default.toml` and keep the workflow commands as they are.
+Put the settings you want to publish in `profiles/default.toml` and commit the file. The refresh workflow uses it for the first feed, normal refreshes, and the fixed-seed comparison.
