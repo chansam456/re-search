@@ -31,6 +31,7 @@ __pycache__/
 !/pipeline/README.md
 !/pipeline/seeds/README.md
 !/profiles/README.md
+/profiles/my-profile.toml
 
 /web/public/data/candidates-*.json
 /web/public/data/archive-*.json

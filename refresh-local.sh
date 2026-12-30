@@ -27,7 +27,7 @@ else
     history=(--bootstrap)
 fi
 
-"$python" -u -m pipeline "${history[@]}" --out "$stage/feed.json"
+"$python" -u -m pipeline --profile profiles/computer-vision.toml "${history[@]}" --out "$stage/feed.json"
 
 echo "Checking the generated edition before updating the local preview"
 "$python" - "$stage" "$data_dir" "$allow_partial" <<'PY'

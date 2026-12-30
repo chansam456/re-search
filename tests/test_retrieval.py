@@ -15,6 +15,17 @@ from pipeline.sources.common import read
 
 NOW = datetime(2026, 12, 24, 14, 17, tzinfo=timezone.utc)
 TOPICS = load_topics(DEFAULT_PROFILE)
+FIXTURE_SEEDS = [{"id": f"2501.{i:05d}", "title": f"Seed paper {i}"} for i in range(1, 13)]
+
+
+@pytest.fixture
+def scholar_seeds(monkeypatch):
+    def read_with_fixture(path, default):
+        if path == Path(semantic_scholar.__file__).parents[1] / "seeds.json":
+            return FIXTURE_SEEDS
+        return read(path, default)
+
+    monkeypatch.setattr(semantic_scholar, "read", read_with_fixture)
 
 
 def test_schedule_and_dropout():
@@ -95,10 +106,9 @@ class FixtureClient:
                 return httpx.Response(200, text='<li><a href="p-Abstract.html">Paper</a> Lin, Lee Main Conference Track</li>')
             return httpx.Response(200, text='<a href="/paper/2025/vol38-main-conference">Main Conference</a>')
         if url.endswith("/batch"):
-            seeds = read(Path("pipeline/seeds.json"), [])
             return httpx.Response(200, json=[dict(paperId=f"seed{i}", title=s["title"],
                 externalIds={"ArXiv": s["id"]}, abstract="seed", authors=[{"name": "Ali"}])
-                for i, s in enumerate(seeds)])
+                for i, s in enumerate(FIXTURE_SEEDS)])
         if "recommendations" in url:
             self.samples.append(kwargs["json"]["positivePaperIds"])
             return httpx.Response(200, json={"recommendedPapers": [self.record(f"rec{i}") for i in range(50)]})
@@ -205,7 +215,7 @@ def test_arxiv_metadata_lookup_failure_keeps_source_names_and_abstract():
     assert paper["summary"] == "Source abstract"
 
 
-def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch):
+def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch, scholar_seeds):
     client = FixtureClient()
     monkeypatch.setattr(refresh, "enrich_embeddings", lambda *args: None)
     monkeypatch.setattr(refresh, "enrich_citations", lambda *args: None)
@@ -269,7 +279,7 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch)
     assert pool["papers"]["2612.00000"]["tags"] == []
 
 
-def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch):
+def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch, scholar_seeds):
     from pipeline.evaluate import compare
     from pipeline.models import Result
 
