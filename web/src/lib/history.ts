@@ -18,10 +18,18 @@ export function existingEdition(feed: Feed, pool: Pool, snapshot: ReadingSnapsho
   }
 }
 
+function venueCoverage(items: Paper[], pool: Pool) {
+  const { venues, venueMinimum } = pool.settings
+  return venues.reduce((total, venue) => total + Math.min(venueMinimum, items.filter(paper =>
+    paper.bucket === 'conference' && paper.evidence?.some(evidence => evidence.method === venue)
+  ).length), 0)
+}
+
 export function selectEdition(feed: Feed, pool: Pool, snapshot: ReadingSnapshot): Paper[] {
   if (pool.editionId !== feed.editionId) throw new Error('Stale candidate data')
   const existing = existingEdition(feed, pool, snapshot)
-  if (existing) return existing
+  const priorCoverage = existing ? venueCoverage(existing, pool) : 0
+  if (existing && priorCoverage === pool.settings.venues.length * pool.settings.venueMinimum) return existing
   const { editionId: day } = pool
   const aliases = feed.aliases ?? {}
   const finished = Object.values(snapshot.finished)
@@ -31,7 +39,9 @@ export function selectEdition(feed: Feed, pool: Pool, snapshot: ReadingSnapshot)
     .filter(([date]) => date < day && Date.parse(date) >= start)
     .flatMap(([, choices]) => choices.map(choice => canonicalId(choice.id, aliases)))
   excluded.push(...finished.map(paper => paper.id), ...snapshot.negative.map(paper => paper.id))
-  return personalize(pool, profile, snapshot.negative, excluded)
+  const ranked = personalize(pool, profile, snapshot.negative, excluded)
+  if (existing && venueCoverage(ranked, pool) <= priorCoverage) return existing
+  return ranked
 }
 
 export function recordEdition(history: EditionHistory, { id, items, historyDays }: EditionUpdate): EditionHistory {

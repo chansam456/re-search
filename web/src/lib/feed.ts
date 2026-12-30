@@ -14,7 +14,7 @@ function resolveCandidate(base: URL, path: string) {
 
 async function fetchJson(url: URL, signal: AbortSignal, request: typeof fetch): Promise<unknown> {
   signal.throwIfAborted()
-  const response = await request(url, { signal, redirect: 'error', credentials: 'omit' })
+  const response = await request(url, { signal, redirect: 'error', credentials: 'omit', cache: 'no-cache' })
   if (!response.ok || (response.url && new URL(response.url).origin !== url.origin)) {
     throw new Error('Could not load ' + url.pathname)
   }

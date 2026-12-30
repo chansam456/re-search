@@ -70,6 +70,31 @@ test('reuses ordered choices across reloads and aliases, then reranks missing or
   }
 })
 
+test('repairs venue coverage after a same-edition refresh and preserves reading history', () => {
+  const { feed, pool } = fixture()
+  const venues = ['NeurIPS', 'ICML', 'ICLR', 'CVPR']
+  Object.assign(pool.settings, { quota: 4, venueMinimum: 1, venues })
+  for (const id of pool.lists.conference) pool.papers[id].evidence[0].method = 'NeurIPS'
+  const history = { '2026-12-23': [{ id: 'prior' }] }
+  const reading = hydrateReadingSnapshot({
+    saved: [paper('saved')], finished: { read: paper('read') }, negative: [paper('dismissed')],
+    editions: { ...history, [feed.editionId]: [{ id: 'conference0', bucket: 'conference' }] },
+  })
+  assert.deepEqual(selectEdition(feed, pool, reading).map(item => item.id), ['conference0'])
+  for (const [index, venue] of venues.entries()) {
+    pool.papers[pool.lists.conference[index]].evidence[0].method = venue
+  }
+  const refreshed = applyReadingAction(reading, { type: 'open-publication', feed, pool })
+  const picks = selectEdition(feed, pool, refreshed)
+  assert.deepEqual(picks.filter(item => item.bucket === 'conference')
+    .map(item => item.evidence[0].method), venues)
+  assert.deepEqual(picks.map(item => item.id), refreshed.editions[feed.editionId].map(item => item.id))
+  for (const field of ['saved', 'finished', 'negative']) {
+    assert.equal(JSON.stringify(refreshed[field]), JSON.stringify(reading[field]))
+  }
+  assert.deepEqual(refreshed.editions['2026-12-23'], history['2026-12-23'])
+})
+
 test('refreshes canonical reading metadata and preserves absent papers and graph signals', () => {
   const old = paper('old', {
     embedding: [0, 1], embeddingModel: 'test', references: ['oldRef'], title: 'Old title',

@@ -15,6 +15,7 @@ test('loads a published feed and matching pool from the configured directory', a
     assert.equal(options.signal, active)
     assert.equal(options.redirect, 'error')
     assert.equal(options.credentials, 'omit')
+    assert.equal(options.cache, 'no-cache')
     const name = url.pathname.split('/').at(-1)
     assert.ok(name === 'feed.json' || name === publishedFeed.candidateUrl)
     assert.equal(url.href, new URL(name, base).href)
