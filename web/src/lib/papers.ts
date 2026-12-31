@@ -54,13 +54,12 @@ export type Pool = {
   }
 }
 
-export function paperLinks(paper: Paper) {
+export function paperSourceUrl(paper: Paper) {
   const id = paper.externalIds?.arxiv
   const parsed = id && parseArxivId(id)
   const arxivUrl = parsed ? `https://arxiv.org/abs/${parsed.versionedId}` : null
-  const primaryUrl = arxivUrl && (paper.bucket === 'scholar' || paper.venues?.some(venue => venue.name === 'NeurIPS'))
+  return arxivUrl && (paper.bucket === 'scholar' || paper.venues?.some(venue => venue.name === 'NeurIPS'))
     ? arxivUrl : paper.url
-  return { primaryUrl, arxivUrl: paper.bucket !== 'arxiv' && arxivUrl !== primaryUrl ? arxivUrl : null }
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

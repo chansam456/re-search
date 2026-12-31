@@ -4,7 +4,7 @@ import Maple from './Maple'
 import { seasons } from './lib/reading-tree/leaves.js'
 
 import type { Paper, Feed, Bucket, Pool } from './lib/papers'
-import { paperLinks } from './lib/papers'
+import { paperSourceUrl } from './lib/papers'
 import { buckets } from './lib/ranking'
 import { loadFeed, loadCandidatePool } from './lib/feed'
 import { existingEdition } from './lib/history'
@@ -126,7 +126,7 @@ function PaperCard({ paper, actions, openedAt, departing, read }: {
   departing?: boolean
   read?: boolean
 }) {
-  const { primaryUrl } = paperLinks(paper)
+  const primaryUrl = paperSourceUrl(paper)
   const compact = openedAt === undefined && paper.bucket === 'arxiv' &&
     !paper.authors.length && !paper.publishedAt && !paper.tags?.length && !paper.venues?.length
   return (
@@ -403,7 +403,6 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
   function paperActions(paper: Paper, recent = false) {
     const isSaved = savedIds.has(paper.id)
     const isRead = Object.hasOwn(finished, paper.id)
-    const { primaryUrl, arxivUrl } = paperLinks(paper)
     return (
       <div className="paper-actions">
         <button className="paper-control" type="button" disabled={!snapshot} aria-pressed={isSaved}
@@ -420,12 +419,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
           <button className="paper-control" type="button" aria-haspopup="dialog"
             onClick={() => setAbstractPaper(paper)}>Abstract</button>
         )}
-        <a href={primaryUrl} target="_blank" rel="noreferrer">Source <span aria-hidden="true">↗</span></a>
-        {arxivUrl && (
-            <a href={arxivUrl} target="_blank" rel="noreferrer">
-              arXiv <span aria-hidden="true">↗</span>
-            </a>
-          )}
+        <a href={paperSourceUrl(paper)} target="_blank" rel="noreferrer">Source <span aria-hidden="true">↗</span></a>
         {paper.pdfUrl && (
           <a href={paper.pdfUrl} target="_blank" rel="noreferrer">PDF <span aria-hidden="true">↗</span></a>
         )}
