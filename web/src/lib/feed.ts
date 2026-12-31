@@ -1,4 +1,4 @@
-import { isDate, isEditionId, isPaper, isRecord, isStringMap, numbers, strings } from './papers.ts'
+import { isCount, isDate, isEditionId, isPaper, isRecord, isStringMap, numbers, strings } from './papers.ts'
 import type { Feed, Pool } from './papers.ts'
 import { buckets } from './ranking.ts'
 
@@ -35,10 +35,6 @@ export async function loadFeed(baseUrl: URL, signal: AbortSignal, request = fetc
     throw new Error('Invalid feed data')
   }
   return data as Feed
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 function isPool(data: unknown): data is Pool {

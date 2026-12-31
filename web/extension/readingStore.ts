@@ -1,4 +1,4 @@
-import { isRecord } from '../src/lib/papers.ts'
+import { isCount, isRecord } from '../src/lib/papers.ts'
 import {
   applyReadingAction, hydrateReadingSnapshot, readingFields, readingStorageKey, ReadingReplacementRequired,
 } from '../src/lib/readingState.ts'
@@ -8,10 +8,6 @@ import type { FirefoxBrowser, FirefoxStorage, StorageListener } from './browser.
 const dispatchMessage = 'research:dispatch-reading-action'
 const startupKey = 'research:startup:v1'
 type ReadingReply = { status: 'ok'; snapshot: ReadingSnapshot } | { status: 'confirmation-required' }
-
-function isCount(value: unknown): value is number {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
-}
 
 function cacheStartup({ theme, saved, finished, season }: ReadingSnapshot, seedOnly = false) {
   if (typeof window === 'undefined') return
