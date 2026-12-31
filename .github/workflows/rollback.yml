@@ -1,0 +1,131 @@
+name: Roll back ReSearch Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Verified refresh run ID (blank uses the latest successful refresh on main)
+        type: string
+
+concurrency:
+  group: research-pages
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      edition: ${{ steps.validate.outputs.edition }}
+      quota: ${{ steps.validate.outputs.quota }}
+      fingerprint: ${{ steps.validate.outputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Select a verified refresh run
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN: ${{ inputs.run_id }}
+        run: |
+          run_id="$REQUESTED_RUN"
+          if [[ -z "$run_id" ]]; then
+            run_id=$(gh run list --workflow refresh.yml --branch main --status success \
+              --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          fi
+          if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+            echo "No successful refresh run found or an invalid run ID was supplied." >&2
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
+            jq -e --arg repo "$GITHUB_REPOSITORY" '
+              .conclusion == "success" and .head_branch == "main" and
+              .head_repository.full_name == $repo and .path == ".github/workflows/refresh.yml"'
+          printf 'run_id=%s\n' "$run_id" >> "$GITHUB_OUTPUT"
+          printf 'Restoring from refresh run %s\n' "$run_id"
+
+      - name: Download the verification record
+        uses: actions/download-artifact@v5
+        with:
+          name: verified-publication
+          run-id: ${{ steps.source.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/verified-publication
+
+      - name: Download the original Pages artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: github-pages
+          run-id: ${{ steps.source.outputs.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/original-pages
+
+      - name: Validate the publication to restore
+        id: validate
+        run: |
+          record="$RUNNER_TEMP/verified-publication/verified-publication.json"
+          site="$RUNNER_TEMP/restored-pages"
+          edition=$(jq -er '.edition' "$record")
+          quota=$(jq -er '.quota' "$record")
+          fingerprint=$(jq -er '.fingerprint' "$record")
+          mkdir -p "$site"
+          tar --extract --no-same-owner --file "$RUNNER_TEMP/original-pages/artifact.tar" --directory "$site"
+          test -s "$site/index.html"
+          node web/scripts/validate-publication.mjs --directory "$site/data" \
+            --edition "$edition" --quota "$quota" --fingerprint "$fingerprint"
+          printf 'edition=%s\nquota=%s\nfingerprint=%s\n' "$edition" "$quota" "$fingerprint" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the restored site
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ runner.temp }}/restored-pages
+
+  deploy:
+    needs: prepare
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Restore GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+
+  smoke:
+    needs: [prepare, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Verify the restored public files
+        env:
+          PAGES_URL: ${{ needs.deploy.outputs.page_url }}
+          EDITION: ${{ needs.prepare.outputs.edition }}
+          QUOTA: ${{ needs.prepare.outputs.quota }}
+          FINGERPRINT: ${{ needs.prepare.outputs.fingerprint }}
+        run: |
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if node web/scripts/validate-publication.mjs --url "${PAGES_URL%/}/data/" \
+              --edition "$EDITION" --quota "$QUOTA" --fingerprint "$FINGERPRINT"; then
+              exit 0
+            fi
+          done
+          exit 1

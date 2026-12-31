@@ -152,6 +152,7 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
+          retention-days: 30
 
   deploy:
     needs: build
@@ -199,3 +200,20 @@ jobs:
             fi
           done
           exit 1
+
+      - name: Record the verified publication
+        env:
+          EDITION: ${{ needs.build.outputs.edition }}
+          QUOTA: ${{ needs.build.outputs.quota }}
+          FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
+        run: |
+          jq -n --arg edition "$EDITION" --arg quota "$QUOTA" --arg fingerprint "$FINGERPRINT" \
+            '{edition: $edition, quota: $quota, fingerprint: $fingerprint}' > verified-publication.json
+
+      - name: Upload the verification record
+        uses: actions/upload-artifact@v6
+        with:
+          name: verified-publication
+          path: verified-publication.json
+          retention-days: 30
+          if-no-files-found: error
