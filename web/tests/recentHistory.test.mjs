@@ -103,6 +103,19 @@ test('requires browsing activity consent even when arXiv host access persists', 
   assert.equal(await history.hasMetadataPermission(), false)
 })
 
+test('can unsubscribe after Firefox invalidates the history event on revocation', () => {
+  const listener = () => {}
+  const event = {
+    addListener() {},
+    removeListener() { throw new Error('History access was revoked') },
+  }
+  const browser = { history: { onVisitRemoved: event } }
+  const unsubscribe = createFirefoxRecentHistory(browser).subscribeRemovals(listener)
+  assert.throws(unsubscribe, /History access was revoked/)
+  delete browser.history
+  assert.doesNotThrow(unsubscribe)
+})
+
 test('resolves missing arXiv titles and authors without replacing a history title', async () => {
   const originalFetch = globalThis.fetch
   const originalParser = globalThis.DOMParser

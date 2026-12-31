@@ -65,7 +65,14 @@ export function createFirefoxRecentHistory(browser: FirefoxBrowser): RecentHisto
         if (allHistory || urls.some(arxivPaperId)) onRemove()
       }
       event?.addListener(listener)
-      return () => event?.removeListener(listener)
+      return () => {
+        try {
+          event?.removeListener(listener)
+        } catch (error) {
+          // Firefox can invalidate the history event before notifying us of revocation.
+          if (browser.history?.onVisitRemoved === event) throw error
+        }
+      }
     },
   }
 }
