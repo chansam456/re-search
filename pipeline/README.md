@@ -79,10 +79,12 @@ python -m pipeline --bootstrap \
 
 `--bootstrap` starts with empty feed history. To carry history forward, use `--previous PATH` with a previous `feed.json` and its matching `state.json` beside it. Use `--edition YYYY-MM-DD` to set the edition date explicitly.
 
+Each refresh assigns a new `publicationId` to the feed, candidate pool and publisher state. A refresh of the same scheduled edition keeps its `editionId`. The browser checks the feed against its candidate pool, and the publisher checks the prior feed against its state. Legacy pairs without publication IDs still use the edition date.
+
 | Output | What it contains |
 | --- | --- |
 | `feed.json` | The default picks, source counts and status, paper ID aliases, and links to the candidate pool and available archives. |
-| `candidates-YYYY-MM-DD.json` | Candidates, per-source lists, embeddings, scoring signals, and the settings the browser uses to rerank. |
+| `candidates-YYYY-MM-DD-<publicationId>.json` | Candidates, per-source lists, embeddings, scoring signals, and the settings the browser uses to rerank. The feed points to this file through `candidateUrl`. |
 | `state.json` | Publisher history, arXiv checkpoints, aliases, sampled seed IDs, and reserve candidates for future runs. |
 | `archive-<venue>.json` | Available conference catalogs for browsing. |
 

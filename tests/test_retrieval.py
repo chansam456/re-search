@@ -305,7 +305,12 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch, scholar_seeds):
         assert feed["counts"] == {"arxiv": 10, "scholar": 10, "conference": 10}
         assert len(feed["archives"]) == 4
         assert len({p["id"] for p in feed["items"]}) == 30
-        assert all(len(ids) <= 50 for ids in read(tmp_path / feed["candidateUrl"], {})["lists"].values())
+        pool = read(tmp_path / feed["candidateUrl"], {})
+        saved_state = read(tmp_path / "state.json", {})
+        assert all(len(ids) <= 50 for ids in pool["lists"].values())
+        assert feed["publicationId"] == pool["publicationId"] == saved_state["publicationId"]
+        assert feed["editionId"] == pool["editionId"] == saved_state["editionId"]
+        assert feed["publicationId"] in feed["candidateUrl"]
         return feed
 
     first = run({}, {})
@@ -319,9 +324,13 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch, scholar_seeds):
     assert any(r.startswith("Cites ") for r in reasons)
     assert "Connected to 12 seed papers" in reasons
     replay = run(first, json.loads((tmp_path / "state.json").read_text()))
+    assert first["editionId"] == replay["editionId"]
+    assert first["publicationId"] != replay["publicationId"]
+    assert first["candidateUrl"] != replay["candidateUrl"]
+    assert pool == read(tmp_path / first["candidateUrl"], {})
     assert first["items"] == replay["items"]
     client.now += timedelta(days=4)
-    second = run(first, json.loads((tmp_path / "state.json").read_text()))
+    second = run(replay, json.loads((tmp_path / "state.json").read_text()))
     assert not {p["id"] for p in first["items"]}.intersection(p["id"] for p in second["items"])
 
 
@@ -332,6 +341,41 @@ def test_empty_refresh_preserves_site(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         refresh.publish(path, NOW, {}, {}, tmp_path, None, topics=TOPICS)
     assert path.read_text() == "previous"
+
+
+@pytest.mark.parametrize(("feed_fields", "state_fields", "valid"), [
+    ({"publicationId": "first"}, {"publicationId": "second"}, False),
+    ({"publicationId": "second"}, {"publicationId": "first"}, False),
+    ({"publicationId": "first"}, {}, False),
+    ({}, {"publicationId": "first"}, False),
+    ({"publicationId": None}, {"publicationId": None}, False),
+    ({"publicationId": ""}, {"publicationId": ""}, False),
+    ({"publicationId": "first"}, {"publicationId": "first"}, True),
+    ({}, {}, True),
+])
+def test_cli_checks_previous_publication_before_refresh(tmp_path, monkeypatch, feed_fields, state_fields, valid):
+    edition = NOW.date().isoformat()
+    feed = {"schemaVersion": 2, "editionId": edition, **feed_fields}
+    state = {"editionId": edition, **state_fields}
+    path = tmp_path / "feed.json"
+    path.write_text(json.dumps(feed))
+    path.with_name("state.json").write_text(json.dumps(state))
+    monkeypatch.setattr(sys, "argv", ["pipeline", "--previous", str(path), "--out", str(path)])
+    published = []
+
+    def record_publication(output, now, previous, state, *args, **kwargs):
+        published.append((previous, state))
+
+    monkeypatch.setattr(refresh, "publish", record_publication)
+
+    if valid:
+        refresh.main()
+        assert published == [(feed, state)]
+    else:
+        with pytest.raises(ValueError, match="Mismatched previous publication and state"):
+            refresh.main()
+        assert published == []
+        assert read(path, {}) == feed
 
 
 def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch, scholar_seeds):

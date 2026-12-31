@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from shutil import copytree
+from uuid import uuid4
 
 import httpx
 
@@ -182,6 +183,9 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
     if not baseline and statuses["scholar"] == "ok" and previous and edition not in trials and len(trials) < 4:
         trials.append(edition)
     state["editionId"] = edition
+    publication_id = uuid4().hex
+    state["publicationId"] = publication_id
+    pool["publicationId"] = publication_id
     state["reserve"] = {
         name: [{**pool["papers"][key], "evidence": [
             e for e in pool["papers"][key]["evidence"] if e["source"] == name
@@ -189,11 +193,12 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
         for name in ("arxiv", "scholar", "conference")
     }
     feed = {
-        "schemaVersion": 2, "editionId": edition, "generatedAt": datetime.now(timezone.utc).isoformat(),
+        "schemaVersion": 2, "editionId": edition, "publicationId": publication_id,
+        "generatedAt": datetime.now(timezone.utc).isoformat(),
         "items": items, "sourceStatus": statuses, "archives": {},
         "aliases": {key: value for key, value in aliases.items() if key != value},
         "counts": {name: counts[name] for name in SETTINGS["weights"]},
-        "candidateUrl": f"candidates-{edition}.json",
+        "candidateUrl": f"candidates-{edition}-{publication_id}.json",
     }
     print(f"{len(merged)} unique papers, {len(candidates)} shortlisted, "
           f"{sum(bool(p.get('embedding')) for p in candidates)} embedded")
@@ -248,6 +253,14 @@ def main():
             state = json.loads(path.with_name("state.json").read_text())
             if state["editionId"] != previous["editionId"]:
                 raise ValueError("Mismatched previous edition and state")
+            if "publicationId" in previous or "publicationId" in state:
+                publication_id = previous.get("publicationId")
+                if (
+                    not isinstance(publication_id, str)
+                    or not publication_id.strip()
+                    or publication_id != state.get("publicationId")
+                ):
+                    raise ValueError("Mismatched previous publication and state")
     published_path = args.out
     if args.baseline:
         state.get("reserve", {}).pop("scholar", None)
