@@ -8,8 +8,14 @@ import httpx
 from pipeline.config import VENUES
 from pipeline.merge import normalize
 from pipeline.models import Result
-from pipeline.sources.arxiv import parse_arxiv
+from pipeline.sources.arxiv import fetch_by_ids
 from pipeline.sources.common import read, save
+
+
+ARXIV_MATCH_VENUES = {"CVPR", "ICLR", "NeurIPS"}
+ARXIV_RESULT_LINK = re.compile(
+    r"(?:https://arxiv\.org)?/abs/((?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7}))(?:v\d+)?"
+)
 
 
 class Elements(HTMLParser):
@@ -147,36 +153,41 @@ def add_abstracts(client, candidates, cache):
 
 
 def add_arxiv_ids(client, papers, cache):
-    path = cache / "neurips-arxiv.json"
-    known = read(path, {})
+    path = cache / "conference-arxiv.json"
+    known = read(path, read(cache / "neurips-arxiv.json", {}))
+    pending = []
     for paper in papers:
-        if not any(venue["name"] == "NeurIPS" for venue in paper.get("venues", [])):
+        if not any(venue["name"] in ARXIV_MATCH_VENUES for venue in paper.get("venues", [])):
             continue
         if paper["externalIds"].get("arxiv"):
             continue
         url = paper["url"]
-        identifier = known.get(url)
-        if not identifier:
-            title_words = re.findall(r"[^\W_]+", paper["title"])[:6]
-            author_words = re.findall(r"[^\W_]+", paper["authors"][0]) if paper["authors"] else []
-            if not title_words or not author_words:
-                continue
-            query = f'ti:"{" ".join(title_words)}" AND au:"{" ".join(author_words)}"'
-            try:
-                response = client.request("https://export.arxiv.org/api/query", params={
-                    "search_query": query, "max_results": 5,
-                })
-                records = parse_arxiv(response.content)
-            except (httpx.HTTPError, ValueError, KeyError, AttributeError, IndexError):
-                continue
-            matches = [record["id"] for record in records if record["authors"]
-                       and normalize(record["title"]) == normalize(paper["title"])
-                       and normalize(record["authors"][0]) == normalize(paper["authors"][0])]
-            if len(set(matches)) != 1:
-                continue
-            identifier = matches[0]
-            if not re.fullmatch(r"(?:\d{4}\.\d{4,5}|[a-z.-]+/\d{7})", identifier, re.I):
-                continue
-            known[url] = identifier
-        paper["externalIds"]["arxiv"] = identifier
+        if url in known:
+            paper["externalIds"]["arxiv"] = known[url]
+            continue
+        if not paper["authors"] or not normalize(paper["title"]):
+            continue
+        try:
+            response = client.request("https://arxiv.org/search/", params={
+                "query": paper["title"], "searchtype": "title",
+            })
+        except httpx.HTTPError:
+            continue
+        links = Elements(response.text, {"a"}).rows
+        ids = {match[1] for _, _, _, urls in links for link in urls
+               if (match := ARXIV_RESULT_LINK.fullmatch(link))}
+        if 0 < len(ids) <= 5:
+            pending.append((paper, ids))
+
+    if pending:
+        records = fetch_by_ids(client, {identifier for _, ids in pending for identifier in ids})
+        by_id = {record["id"]: record for record in records if record["authors"]}
+        for paper, ids in pending:
+            title = normalize(paper["title"])
+            author = normalize(paper["authors"][0])
+            matches = [identifier for identifier in ids if identifier in by_id
+                       and normalize(by_id[identifier]["title"]) == title
+                       and normalize(by_id[identifier]["authors"][0]) == author]
+            if len(matches) == 1:
+                paper["externalIds"]["arxiv"] = known[paper["url"]] = matches[0]
     save(path, known)

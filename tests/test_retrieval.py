@@ -43,17 +43,19 @@ def test_schedule_and_dropout():
 
 def test_duplicate_identity_and_provenance():
     def row(identifier, ids, author="A"):
-        return dict(id=identifier, externalIds=ids, authors=[author], title="One Paper",
+        return dict(id=identifier, externalIds=ids, authors=[author, "C"], title="One Paper",
                     evidence=[{"method": identifier}])
     state = {}
     merged = merge_candidates([
-        row("123", {"arxiv": "123v2"}),
-        row("s2:abc", {"s2": "abc", "doi": "https://doi.org/X"}),
+        {**row("123", {"arxiv": "123v2"}), "authorAffiliations": [["First University"], []]},
+        {**row("s2:abc", {"s2": "abc", "doi": "https://doi.org/X"}),
+         "authorAffiliations": [[], ["Second University"]]},
         row("conference", {"doi": "x"}),
         row("unrelated", {}, "B"),
     ], state)
     assert set(merged) == {"123", "unrelated"}
     assert len(merged["123"]["evidence"]) == 3
+    assert merged["123"]["authorAffiliations"] == [["First University"], ["Second University"]]
     assert list(merge_candidates([row("s2:abc", {"s2": "abc"})], state)) == ["123"]
 
 
@@ -64,14 +66,14 @@ class FixtureClient:
 
     def request(self, url, **kwargs):
         params = kwargs.get("params", {})
+        if url == "https://arxiv.org/search/":
+            return httpx.Response(200, text="<html></html>")
         if "export.arxiv" in url:
             if "id_list" in params:
                 return httpx.Response(200, text='''<feed xmlns="http://www.w3.org/2005/Atom">
                     <entry><id>https://arxiv.org/abs/2601.09999v2</id><title>shared</title>
                     <summary>Study</summary><published>2026-01-01T00:00:00Z</published>
                     <author><name>Arxiv Author</name></author></entry></feed>''')
-            if params["search_query"].startswith("ti:"):
-                return httpx.Response(200, text='<feed xmlns="http://www.w3.org/2005/Atom"/>')
             category = params["search_query"][4:]
             if category == "cs.MA":
                 raise httpx.ReadTimeout("offline")
@@ -194,39 +196,53 @@ def test_virtual_program_rejects_partial_export_and_preserves_paper_identity():
     assert cvpr_paper["pdfUrl"].endswith("/CVPR2025/papers/Paper.pdf")
 
 
-def test_neurips_arxiv_link_requires_matching_title_and_author(tmp_path):
+@pytest.mark.parametrize("venue", ["NeurIPS", "CVPR", "ICLR"])
+def test_conference_arxiv_link_requires_a_unique_title_and_author_match(tmp_path, venue):
+    candidates = {
+        "Matching paper": [("2501.00001", "Another paper", "Lin"), ("2501.01234", "Matching paper", "Lin")],
+        "Different author": [("2501.00002", "Different author", "Someone else")],
+        "Ambiguous paper": [("2501.00003", "Ambiguous paper", "Lin"), ("2501.00004", "Ambiguous paper", "Lin")],
+        "Different title": [("2501.00005", "Different paper", "Someone else")],
+    }
+
     class MatchClient:
         def request(self, url, **kwargs):
+            params = kwargs["params"]
+            if url == "https://arxiv.org/search/":
+                assert params["searchtype"] == "title"
+                links = "".join(f'<a href="https://arxiv.org/abs/{identifier}">arXiv</a>'
+                                for identifier, _, _ in candidates[params["query"]])
+                return httpx.Response(200, text=links)
             assert url == "https://export.arxiv.org/api/query"
-            query = kwargs["params"]["search_query"]
-            assert "ti:" in query and "au:" in query
-            if "Matching paper" in query:
-                entries = [("2501.00001", "Another paper", "Lin"),
-                           ("2501.01234", "Matching paper", "Lin")]
-            elif "Different author" in query:
-                entries = [("2501.00002", "Different author", "Someone else")]
-            else:
-                entries = [("2501.00003", "Different paper", "Someone else")]
+            requested = set(params["id_list"].split(","))
             rows = "".join(
                 f"<entry><id>https://arxiv.org/abs/{identifier}v1</id><title>{title}</title>"
                 f"<summary>Study</summary><published>2025-01-01T00:00:00Z</published>"
                 f"<author><name>{author}</name></author></entry>"
-                for identifier, title, author in entries
+                for entries in candidates.values() for identifier, title, author in entries if identifier in requested
             )
             return httpx.Response(200, text=f'<feed xmlns="http://www.w3.org/2005/Atom">{rows}</feed>')
 
     papers = [
-        conferences.entry("NeurIPS", 2025, "Matching paper", ["Lin", "Lee"],
-                          "https://proceedings.neurips.cc/paper/match"),
-        conferences.entry("NeurIPS", 2025, "Different author", ["Lee"],
-                          "https://proceedings.neurips.cc/paper/other"),
-        conferences.entry("NeurIPS", 2025, "Different title", ["Someone else"],
-                          "https://proceedings.neurips.cc/paper/title"),
+        conferences.entry(venue, 2025, "Matching paper", ["Lin", "Lee"], "https://example.org/paper/match"),
+        conferences.entry(venue, 2025, "Different author", ["Lee"], "https://example.org/paper/other"),
+        conferences.entry(venue, 2025, "Different title", ["Someone else"], "https://example.org/paper/title"),
+        conferences.entry(venue, 2025, "Ambiguous paper", ["Lin"], "https://example.org/paper/ambiguous"),
     ]
     conferences.add_arxiv_ids(MatchClient(), papers, tmp_path)
     assert papers[0]["externalIds"]["arxiv"] == "2501.01234"
     assert papers[1]["externalIds"] == {}
     assert papers[2]["externalIds"] == {}
+    assert papers[3]["externalIds"] == {}
+
+
+def test_conference_arxiv_links_reuse_existing_neurips_cache(tmp_path):
+    paper = conferences.entry("NeurIPS", 2025, "Matching paper", ["Lin"], "https://example.org/paper/match")
+    (tmp_path / "neurips-arxiv.json").write_text(json.dumps({paper["url"]: "2501.01234"}))
+
+    conferences.add_arxiv_ids(None, [paper], tmp_path)
+
+    assert paper["externalIds"]["arxiv"] == "2501.01234"
 
 
 def test_arxiv_metadata_replaces_abstract_and_stale_names_only_for_matching_records():
@@ -280,7 +296,7 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch, scholar_seeds):
     client = FixtureClient()
     monkeypatch.setattr(refresh, "enrich_embeddings", lambda *args: None)
     monkeypatch.setattr(refresh, "enrich_citations", lambda *args: None)
-    monkeypatch.setattr(refresh, "enrich_affiliations", lambda *args: None)
+    monkeypatch.setattr(refresh, "enrich_affiliations", lambda *args, **kwargs: None)
     path = tmp_path / "feed.json"
     cache = tmp_path / "cache"
 
@@ -333,7 +349,7 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch,
     client = FixtureClient()
     monkeypatch.setattr(refresh, "Client", lambda http: client)
     for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
-        monkeypatch.setattr(refresh, name, lambda *args: None)
+        monkeypatch.setattr(refresh, name, lambda *args, **kwargs: None)
 
     refresh.main()
 
@@ -359,7 +375,7 @@ def test_cli_default_profile_falls_back_to_legacy_seeds_until_cleared(tmp_path, 
     client = FixtureClient()
     monkeypatch.setattr(refresh, "Client", lambda http: client)
     for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
-        monkeypatch.setattr(refresh, name, lambda *args: None)
+        monkeypatch.setattr(refresh, name, lambda *args, **kwargs: None)
 
     refresh.main()
     assert read(path, {})["counts"]["scholar"] == 10
@@ -380,7 +396,7 @@ def test_cache_only_recovery_and_baseline(tmp_path, monkeypatch, scholar_seeds):
 
     client = FixtureClient()
     for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
-        monkeypatch.setattr(refresh, name, lambda *args: None)
+        monkeypatch.setattr(refresh, name, lambda *args, **kwargs: None)
     path = tmp_path / "default/feed.json"
     baseline = tmp_path / "fixed/feed.json"
     refresh.publish(path, NOW, {}, {}, tmp_path / "cache", client, topics=TOPICS)

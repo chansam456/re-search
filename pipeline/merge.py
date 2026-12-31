@@ -1,3 +1,4 @@
+from itertools import zip_longest
 import re
 import unicodedata
 
@@ -65,5 +66,8 @@ def merge_candidates(records, identities):
             if not item.get(field) and paper.get(field):
                 item[field] = paper[field]
         if item["authors"] == paper["authors"] and paper.get("authorAffiliations"):
-            item["authorAffiliations"] = paper["authorAffiliations"]
+            item["authorAffiliations"] = [
+                existing or incoming or []
+                for existing, incoming in zip_longest(item.get("authorAffiliations", []), paper["authorAffiliations"])
+            ]
     return merged

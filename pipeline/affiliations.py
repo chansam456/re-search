@@ -1,22 +1,38 @@
 import io
+import json
+from pathlib import Path
 import re
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import httpx
 
+from pipeline.sources.common import read, save
+
 
 AUTHOR_LIMIT = 3
-PDF_LIMIT_BYTES = 12 * 1024 * 1024
-PDFS_PER_REFRESH = 12
+PDF_LIMIT_BYTES = 40 * 1024 * 1024
+PDFS_PER_REFRESH = 30
+PDF_HOSTS = {
+    "arxiv.org", "export.arxiv.org", "openreview.net", "proceedings.neurips.cc",
+    "papers.nips.cc", "proceedings.mlr.press", "openaccess.thecvf.com",
+    "aclanthology.org", "pdfs.semanticscholar.org",
+}
+NEURIPS_ABSTRACT = re.compile(
+    r"https://proceedings\.neurips\.cc(/paper_files/paper/\d{4})/hash/"
+    r"([0-9a-f]+)-Abstract-Conference\.html"
+)
 SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
 ORGANIZATION = re.compile(
     r"\b(?:universit\w*|institute|college|laborator\w*|labs?|research|academy|"
-    r"google|microsoft|openai|anthropic|deepmind|nvidia|meta|amazon|ibm|alibaba)\b",
+    r"google|microsoft|openai|anthropic|deepmind|nvidia|meta|amazon|ibm|alibaba|amd|mmlab)\b",
     re.IGNORECASE,
 )
 BODY_START = re.compile(r"^\s*(?:abstract\b|(?:1\.?\s+)?introduction\b)", re.IGNORECASE)
 DEFINITION_MARKER = re.compile(r"(?<!\S)([0-9]{1,2})[.)]?\s*(?=[A-Z])")
+CORRESPONDENCE = re.compile(r"\bcorrespon(?:-\s*)?dence to:", re.IGNORECASE)
+CONTRIBUTION_NOTE = re.compile(r"^(?:[*∗†‡]\s*(?:equal contribution|corresponding author)\s*)+", re.IGNORECASE)
+EMAIL = re.compile(r"<?[^<>\s@]+@[^<>\s@]+\.[^<>\s@]+>?")
 
 
 def numbered_organizations(lines: list[str], markers: set[str]) -> dict[str, set[str]]:
@@ -46,7 +62,9 @@ def extract_affiliations(text: str, authors: list[str]) -> list[list[str]]:
     byline = []
     for author in authors:
         name = r"\s+".join(re.escape(word) for word in author.split())
-        pattern = rf"(?<!\w){name}(?![^\W\d_])(?P<markers>[ \t]*[0-9]{{1,2}}(?:[ \t]*,[ \t]*[0-9]{{1,2}})*)?"
+        pattern = (rf"(?<!\w){name}(?![^\W\d_])"
+                   rf"(?P<markers>[ \t*∗†‡]*[0-9]{{1,2}}(?:[ \t]*,[ \t]*[0-9]{{1,2}})*"
+                   rf"(?=$|[\s*∗†‡,;]))?")
         byline.append(list(re.finditer(pattern, header, re.IGNORECASE)) if name else [])
 
     byline_end = max((occurrence.end() for found in byline for occurrence in found), default=0)
@@ -62,13 +80,14 @@ def extract_affiliations(text: str, authors: list[str]) -> list[list[str]]:
         definitions = numbered_organizations(tail, markers)
         # Some conference templates put affiliations in the correspondence
         # footnote, interleaved with the body by PDF text extraction.
-        for index in range(body_start, len(lines)):
-            if lines[index].lower().startswith("correspondence to:"):
-                preceding = lines[max(body_start, index - 5):index]
-                start = next((i for i, line in enumerate(preceding) if DEFINITION_MARKER.match(line)), None)
-                if start is not None:
-                    for marker, names in numbered_organizations([" ".join(preceding[start:])], markers).items():
-                        definitions.setdefault(marker, set()).update(names)
+        body = "\n".join(lines[body_start:])
+        for note in CORRESPONDENCE.finditer(body):
+            preceding = [CONTRIBUTION_NOTE.sub("", line) for line in body[:note.start()].splitlines()[-6:]]
+            start = next((i for i, line in enumerate(preceding) if DEFINITION_MARKER.match(line)), None)
+            if start is not None:
+                footnote = re.sub(r"(?<=\w)-\s+(?=[a-z])", "", " ".join(preceding[start:]))
+                for marker, names in numbered_organizations([footnote], markers).items():
+                    definitions.setdefault(marker, set()).update(names)
         for index, found in enumerate(byline[:AUTHOR_LIMIT]):
             if len(found) != 1 or not found[0]["markers"]:
                 continue
@@ -77,17 +96,22 @@ def extract_affiliations(text: str, authors: list[str]) -> list[list[str]]:
                 matches[index] = list(dict.fromkeys(next(iter(definitions[marker])) for marker in author_markers))
         return matches
 
-    # Some bylines put an affiliation on a separate line after each author.
+    author_starts = sorted(occurrence.start() for found in byline for occurrence in found)
     for index, found in enumerate(byline[:AUTHOR_LIMIT]):
         if len(found) != 1:
             continue
         occurrence = found[0]
         line_start = header.rfind("\n", 0, occurrence.start()) + 1
-        name_line_tail, _, remainder = header[occurrence.end():].partition("\n")
-        next_line, _, _ = remainder.partition("\n")
-        own_line = not header[line_start:occurrence.start()].strip() and not name_line_tail.strip(" *∗†‡,")
-        if own_line and ORGANIZATION.search(next_line) and "@" not in next_line:
-            matches[index] = [next_line]
+        next_author = next((start for start in author_starts if start >= occurrence.end()), len(header))
+        name_line_tail, _, remainder = header[occurrence.end():next_author].partition("\n")
+        tail_text = name_line_tail.strip(" *∗†‡,")
+        if header[line_start:occurrence.start()].strip() or (tail_text and not EMAIL.fullmatch(tail_text)):
+            continue
+        for line in remainder.splitlines():
+            line = line.strip()
+            if not line or "@" in line or not ORGANIZATION.search(line):
+                break
+            matches[index].append(line)
 
     # A single organization after the entire byline can apply to everyone.
     if (
@@ -110,6 +134,9 @@ def read_pdf_header(client: httpx.Client, url: str) -> str:
     pdf = io.BytesIO()
     with client.stream("GET", url) as response:
         response.raise_for_status()
+        length = response.headers.get("Content-Length", "")
+        if length.isdigit() and int(length) > PDF_LIMIT_BYTES:
+            raise ValueError("PDF exceeds the download limit")
         for chunk in response.iter_bytes():
             if pdf.tell() + len(chunk) > PDF_LIMIT_BYTES:
                 raise ValueError("PDF exceeds the download limit")
@@ -119,46 +146,73 @@ def read_pdf_header(client: httpx.Client, url: str) -> str:
     return "\n".join(page.extract_text() or "" for page in reader.pages[:2])
 
 
-def enrich_affiliations(papers: list[dict], previous: list[dict]) -> None:
+def affiliation_pdf_urls(paper: dict, arxiv_pdf: str) -> list[str]:
+    proceedings_pdf = ""
+    for venue in paper.get("venues", []):
+        match = NEURIPS_ABSTRACT.fullmatch(venue.get("url", ""))
+        if match:
+            directory, identifier = match.groups()
+            proceedings_pdf = f"https://proceedings.neurips.cc{directory}/file/{identifier}-Paper-Conference.pdf"
+            break
+    urls = []
+    for url in (arxiv_pdf, paper.get("pdfUrl") or "", proceedings_pdf):
+        parsed = urlsplit(url)
+        pmlr_asset = (
+            parsed.netloc == "raw.githubusercontent.com"
+            and parsed.path.startswith("/mlresearch/")
+            and parsed.path.endswith(".pdf")
+        )
+        if parsed.scheme == "https" and (parsed.netloc in PDF_HOSTS or pmlr_asset) and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def enrich_affiliations(
+    papers: list[dict], previous: list[dict], arxiv_pdfs: dict[str, str] | None = None,
+    *, cache: Path | None = None,
+) -> None:
+    arxiv_pdfs = arxiv_pdfs or {}
+    pdf_cache = cache / "pdf-affiliations.json" if cache is not None else None
+    cached_pdfs = read(pdf_cache, {}) if pdf_cache is not None else {}
     previous_by_id = {paper["id"]: paper for paper in previous}
-    pending = []
-    for paper in papers:
-        authors = paper["authors"][:AUTHOR_LIMIT]
-        affiliations = paper.get("authorAffiliations", [[] for _ in authors])
-        old = previous_by_id.get(paper["id"], {})
-        if (
-            old.get("url") == paper.get("url")
-            and old.get("pdfUrl") == paper.get("pdfUrl")
-            and old.get("authors", [])[:AUTHOR_LIMIT] == authors
-        ):
-            cached = old.get("authorAffiliations", [[] for _ in authors])
-            affiliations = [current or prior for current, prior in zip(affiliations, cached, strict=True)]
-            if "affiliationsAttemptedAt" in old:
-                paper["affiliationsAttemptedAt"] = old["affiliationsAttemptedAt"]
-        if any(affiliations):
-            paper["authorAffiliations"] = affiliations
-
-        url = urlsplit(paper.get("pdfUrl", ""))
-        if (
-            not all(affiliations)
-            and url.scheme == "https"
-            and url.netloc == "arxiv.org"
-            and url.path.startswith("/pdf/")
-        ):
-            pending.append(paper)
-
-    # Give papers that have never been tried priority over retries.
-    pending.sort(key=lambda paper: paper.get("affiliationsAttemptedAt", ""))
+    remaining = PDFS_PER_REFRESH
     with httpx.Client(timeout=8.0, follow_redirects=True) as client:
-        for paper in pending[:PDFS_PER_REFRESH]:
-            paper["affiliationsAttemptedAt"] = datetime.now(timezone.utc).isoformat()
-            try:
-                text = read_pdf_header(client, paper["pdfUrl"])
-                extracted = extract_affiliations(text, paper["authors"])
-                current = paper.get("authorAffiliations", [[] for _ in extracted])
-                affiliations = [known or found for known, found in zip(current, extracted, strict=True)]
-                if any(affiliations):
-                    paper["authorAffiliations"] = affiliations
-            except Exception as error:
-                # A network or PDF parser failure should never block a refresh.
-                print(f"Could not extract affiliations for {paper['id']}: {type(error).__name__}")
+        for paper in papers:
+            authors = paper["authors"]
+            empty = [[] for _ in authors[:AUTHOR_LIMIT]]
+            affiliations = paper.get("authorAffiliations", empty)
+            arxiv_pdf = arxiv_pdfs.get(paper["id"], "")
+            old = previous_by_id.get(paper["id"], {})
+            if (
+                (not arxiv_pdf or arxiv_pdf == paper.get("pdfUrl"))
+                and old.get("url") == paper.get("url")
+                and old.get("pdfUrl") == paper.get("pdfUrl")
+                and old.get("authors", []) == authors
+            ):
+                cached = old.get("authorAffiliations", empty)
+                affiliations = [current or prior for current, prior in zip(affiliations, cached, strict=True)]
+                if "affiliationsAttemptedAt" in old:
+                    paper["affiliationsAttemptedAt"] = old["affiliationsAttemptedAt"]
+
+            for url in affiliation_pdf_urls(paper, arxiv_pdf):
+                if all(affiliations):
+                    break
+                key = json.dumps([url, authors], ensure_ascii=False)
+                extracted = cached_pdfs.get(key)
+                if extracted is None:
+                    if not remaining:
+                        continue
+                    remaining -= 1
+                    paper["affiliationsAttemptedAt"] = datetime.now(timezone.utc).isoformat()
+                    try:
+                        extracted = extract_affiliations(read_pdf_header(client, url), authors)
+                    except Exception as error:
+                        print(f"Could not extract affiliations for {paper['id']}: {type(error).__name__}")
+                        continue
+                    if any(extracted):
+                        cached_pdfs[key] = extracted
+                affiliations = [known or found for known, found in zip(affiliations, extracted, strict=True)]
+            if any(affiliations):
+                paper["authorAffiliations"] = affiliations
+    if pdf_cache is not None:
+        save(pdf_cache, dict(list(cached_pdfs.items())[-500:]))

@@ -73,22 +73,26 @@ def parse_arxiv(xml: bytes) -> list[dict]:
     return papers
 
 
-def enrich_metadata(client, papers):
+def fetch_by_ids(client, ids):
+    try:
+        response = client.request("https://export.arxiv.org/api/query", params={
+            "id_list": ",".join(sorted(ids)), "max_results": len(ids),
+        })
+        return parse_arxiv(response.content)
+    except (httpx.HTTPError, ValueError, KeyError, AttributeError, IndexError):
+        return []
+
+
+def enrich_metadata(client, papers) -> dict[str, str]:
     by_id = {}
     for paper in papers:
         identifier = paper.get("externalIds", {}).get("arxiv")
         if identifier and paper.get("bucket") != "arxiv":
             by_id.setdefault(re.sub(r"v\d+$", "", identifier), []).append(paper)
     if not by_id:
-        return
-    try:
-        response = client.request("https://export.arxiv.org/api/query", params={
-            "id_list": ",".join(sorted(by_id)), "max_results": len(by_id),
-        })
-        records = parse_arxiv(response.content)
-    except (httpx.HTTPError, ValueError, KeyError, AttributeError, IndexError):
-        return
-    for record in records:
+        return {}
+    pdfs = {}
+    for record in fetch_by_ids(client, by_id):
         for paper in by_id.get(record["id"], []):
             if not record["authors"] or normalize(record["title"]) != normalize(paper["title"]):
                 continue
@@ -99,7 +103,14 @@ def enrich_metadata(client, papers):
                 paper.pop("authorAffiliations", None)
                 paper.pop("affiliationsAttemptedAt", None)
             if record.get("authorAffiliations"):
-                paper["authorAffiliations"] = record["authorAffiliations"]
+                known = paper.get("authorAffiliations", [])
+                paper["authorAffiliations"] = [
+                    found or (known[index] if index < len(known) else [])
+                    for index, found in enumerate(record["authorAffiliations"])
+                ]
+            if record.get("pdfUrl"):
+                pdfs[paper["id"]] = record["pdfUrl"]
+    return pdfs
 
 
 def fetch_arxiv() -> bytes:

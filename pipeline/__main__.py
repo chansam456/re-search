@@ -147,7 +147,11 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
     items = select_edition(pool)
     if not baseline:
         conferences.add_arxiv_ids(client, items, cache)
-        arxiv.enrich_metadata(client, items)
+        arxiv_pdfs = arxiv.enrich_metadata(client, items)
+        selected_ids = {item["id"] for item in items}
+        affiliation_papers = items + [paper for paper in candidates if paper["id"] not in selected_ids]
+        print(f"Checking author affiliations for {len(affiliation_papers)} shortlisted papers", flush=True)
+        enrich_affiliations(affiliation_papers, old_items, arxiv_pdfs, cache=cache)
         for item in items:
             original = pool["papers"][item["id"]]
             original["externalIds"] = item["externalIds"]
@@ -158,8 +162,6 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
                     original[field] = item[field]
                 else:
                     original.pop(field, None)
-        print(f"Checking author affiliations for {len(items)} selected papers", flush=True)
-        enrich_affiliations(items, old_items)
         print(f"Checking citations for {len(candidates)} candidates", flush=True)
         enrich_citations(candidates, old_items, client)
     for candidate in candidates:
@@ -170,9 +172,6 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
         for field in ("references", "referencesCheckedAt"):
             if field in original:
                 item[field] = original[field]
-        for field in ("authorAffiliations", "affiliationsAttemptedAt"):
-            if field in item:
-                pool["papers"][item["id"]][field] = item[field]
 
     counts = Counter(p["bucket"] for p in items)
     if len({p["id"] for p in items}) != len(items) or any(v > SETTINGS["quota"] for v in counts.values()):
