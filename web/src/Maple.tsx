@@ -56,7 +56,7 @@ export default function Maple({ papers, previewCount = 0, season, dark }: Props)
       for (const [id, start] of growth) {
         if (now / 1000 - start >= 1.4) growth.delete(id)
       }
-      paintLeaves(context, nodes, 'Autumn Maple', width, height,
+      paintLeaves(context, nodes, width, height,
         { yaw: 0, zoom: 1, season, focus, growth }, now / 1000, dark)
       if (growth.size) frame = requestAnimationFrame(draw)
     }

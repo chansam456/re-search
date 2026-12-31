@@ -113,25 +113,6 @@ def enrich_metadata(client, papers) -> dict[str, str]:
     return pdfs
 
 
-def fetch_arxiv() -> bytes:
-    response = httpx.get(
-        "https://export.arxiv.org/api/query",
-        params={
-            "search_query": "cat:cs.LG OR cat:cs.CL",
-            "sortBy": "submittedDate",
-            "sortOrder": "descending",
-            "max_results": 50,
-        },
-        timeout=15.0,
-    )
-
-    if response.status_code == 429:
-        print("Retry-After:", response.headers.get("Retry-After"))
-
-    response.raise_for_status()
-    return response.content
-
-
 def retrieve(client, now, checkpoints, categories=CATEGORIES):
     result = Result(checkpoint=dict(checkpoints))
     seen = {}

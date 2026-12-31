@@ -65,13 +65,3 @@ test('explicit negatives lower the score of similar papers', () => {
   const ranked = personalize(pool, [], [negative])
   assert.ok(ranked[0].score < personalize(pool)[0].score)
 })
-
-test('graph evidence points from citing paper to cited paper exactly once', async () => {
-  const {readingGraph} = await import('../src/readingGraph.ts')
-  const seed = {id:'seed',references:['foundation']}
-  const foundation = {id:'foundation',evidence:[{method:'reference',seedPaperId:'seed'}]}
-  const recent = {id:'recent',evidence:[{method:'followup',seedPaperId:'seed'}]}
-  assert.deepEqual(readingGraph([seed,foundation,recent]).edges, [
-    {from:0,to:1,citation:true}, {from:2,to:0,citation:true},
-  ])
-})

@@ -12,7 +12,6 @@ export type TreeNode = {
 export function paintLeaves(
   context: CanvasRenderingContext2D,
   nodes: TreeNode[],
-  style: 'Autumn Maple',
   width: number,
   height: number,
   view: { yaw: number; zoom: number; season: Season; focus: string; growth: Map<string, number> },
