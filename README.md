@@ -37,6 +37,12 @@ Click **Preferences** on the new tab to change dark mode or the Maple season, or
 
 After restarting Firefox, repeat steps 3 and 4 to load the add-on again. [Mozilla's temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
+## Firefox privacy
+
+ReSearch downloads the shared feed and candidate pool from GitHub Pages. Saved and read papers, feedback and preferences stay in Firefox storage. ReSearch writes a backup only when you export one.
+
+Recent reads Firefox history on your device after you grant history access. If you also allow arXiv title lookup, ReSearch sends arXiv the IDs of visited papers that lack usable titles. It uses the response to display titles and authors. The request omits Firefox history titles, visit timestamps and full visited URLs. You can use Recent without the lookup and revoke either permission under **ReSearch → Permissions and data** in Firefox's Add-ons Manager.
+
 ## Setup
 
 Use your own GitHub account to build and host your feed. GitHub Pages makes the feed public. The steps below assume you keep the repository name `re-search`. Replace `YOUR-USERNAME` with your GitHub username.

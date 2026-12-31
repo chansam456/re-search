@@ -268,11 +268,11 @@ function RecentPapers({ history, state, metadataStatus, retry, papers, search, c
           <span className="source-chip" data-source="arxiv" aria-hidden="true">arXiv</span>
           <div className="recent-title-notice-copy">
             <h2 id="recent-title-notice-heading">Show paper titles</h2>
-            <p>Allow arXiv access to replace paper IDs with their titles.</p>
+            <p>ReSearch can send arXiv the IDs of papers from your Firefox history that are missing titles. arXiv returns their titles and authors. You can turn this off in the Firefox Add-ons Manager.</p>
           </div>
           <button className="theme-button recent-permission-button" type="button" disabled={requestingMetadata}
             onClick={() => void enableMetadata()}>
-            {requestingMetadata ? 'Requesting access…' : 'Enable paper titles'}
+            {requestingMetadata ? 'Requesting access…' : 'Allow arXiv title lookup'}
           </button>
         </aside>
       )}

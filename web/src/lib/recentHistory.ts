@@ -63,7 +63,7 @@ export async function resolveRecentMetadata(entries: RecentEntry[], signal: Abor
     url.searchParams.set('max_results', String(ids.length))
     let document: Document
     try {
-      const response = await fetch(url, { signal })
+      const response = await fetch(url, { signal, credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })
       if (!response.ok) break
       document = new DOMParser().parseFromString(await response.text(), 'application/xml')
       if (document.querySelector('parsererror')) break
