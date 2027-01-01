@@ -8,7 +8,7 @@ The pipeline builds the shared research feed and a larger candidate pool. Python
 | --- | --- |
 | arXiv | The Atom API at `export.arxiv.org/api/query`, queried by category from the selected [TOML profile](../profiles/default.toml). The first run looks back seven days. Later runs resume from each category's last successful checkpoint with a one-day overlap. |
 | Conferences | CVPR tries CVF Open Access, a [pinned mirror of the 2026 main proceedings](https://github.com/firetix/awesome-cvpr-2026-papers/tree/3d707941cd0a97065f165aec22a8847d3b301a98), then the official CVPR program export. ICLR tries its official program export, then the OpenReview Notes API. Truncated program exports are rejected so retrieval can fall back to an earlier year. ICML tries PMLR proceedings first, then OpenReview. NeurIPS tries OpenReview first, then the NeurIPS proceedings. The pipeline checks cached catalogs for updates after seven days. |
-| Semantic Scholar | The Graph API at `api.semanticscholar.org/graph/v1` resolves seeds, fetches papers they cite and papers that cite them, and fills in missing metadata. The Recommendations API at `api.semanticscholar.org/recommendations/v1/papers/` finds related papers from samples of the seed list. |
+| Semantic Scholar | When the profile has seeds, the Graph API resolves them and fetches their references and citations. The Recommendations API finds related papers from samples of the seed list. The default profile has no seeds. The pipeline still uses the Graph API to enrich candidate citations. |
 
 The [request client](sources/common.py) spaces requests by host and retries transient errors. If you have a Semantic Scholar API key, set `SEMANTIC_SCHOLAR_API_KEY` in your shell for local runs or add it as a GitHub Actions secret for scheduled runs.
 
@@ -26,10 +26,10 @@ The [Semantic Scholar loader](sources/semantic_scholar.py) resolves the seeds by
 flowchart LR
     A[Retrieve arXiv, Semantic Scholar, and conference records] --> B[Merge identities and build candidate pool]
     B --> C[Rank and select an edition]
-    C --> D[Resolve NeurIPS arXiv IDs]
+    C --> D[Match selected CVPR, ICLR, and NeurIPS papers to arXiv]
     D --> E[Fetch arXiv metadata for selected papers with an arXiv ID]
-    E --> F[Check author affiliations]
-    F --> G[Check citations]
+    E --> F[Check shortlisted author affiliations]
+    F --> G[Check candidate citations]
     G --> I[Publish feed and candidate pool]
     E -->|No matching arXiv record| H[Keep source metadata]
     H --> F
@@ -38,7 +38,7 @@ flowchart LR
 1. [Merge records](merge.py) that share an external identifier or have a matching normalized title and first author with compatible identifiers. Keep the source evidence and stable paper IDs across editions.
 2. [Build shortlists](select.py) after excluding seeds and papers published in the shared feed in the previous 90 days. Tag titles and abstracts using the profile's keywords. Keep up to 50 candidates per bucket. arXiv prioritizes new arrivals and rotates through categories. Conference lists give each venue room in the shortlist. Semantic Scholar favors papers with recommendation or citation evidence.
 3. Fill in missing abstracts for shortlisted proceedings papers where available, then [embed](embeddings.py) each candidate and seed. The pipeline downloads the SPECTER2 base model and retrieval adapter from Hugging Face and runs them locally on the title and abstract. It stores each 768-dimensional vector as compact integers and reuses it when the paper text and model match. Without a usable embedding, a paper can still rank using its other signals.
-4. Rank and select the edition. After selection, resolve missing NeurIPS arXiv IDs and read arXiv metadata for selected papers with verified IDs. Matched NeurIPS papers use the arXiv abstract and author list in the published feed. If that fetch fails, they keep the proceedings metadata. The pipeline then looks up citation links for the candidate pool through Semantic Scholar and attempts to extract missing author affiliations for selected papers from their PDFs.
+4. Rank and select the edition. For selected CVPR, ICLR, and NeurIPS papers, try to match missing arXiv IDs using the title and first author. Use arXiv metadata when available and keep the source metadata if the fetch fails. Check missing author affiliations for the full shortlist and look up citation links for the candidate pool through Semantic Scholar.
 
 ## How scoring works
 
@@ -86,7 +86,7 @@ Each refresh assigns a new `publicationId` to the feed, candidate pool and publi
 | `feed.json` | The default picks, source counts and status, paper ID aliases, and links to the candidate pool and available archives. |
 | `candidates-YYYY-MM-DD-<publicationId>.json` | Candidates, per-source lists, embeddings, scoring signals, and the settings the browser uses to rerank. The feed points to this file through `candidateUrl`. |
 | `state.json` | Publisher history, arXiv checkpoints, aliases, sampled seed IDs, and reserve candidates for future runs. |
-| `archive-<venue>.json` | Available conference catalogs for browsing. |
+| `archive-<venue>.json` | Available conference catalogs. The dashboard and extension load the feed and candidate pool. |
 
 ## GitHub Actions refresh
 
@@ -106,4 +106,4 @@ In **Actions → Roll back ReSearch Pages → Run workflow**, use the `main` bra
 
 The workflow validates the old artifact before deploy, restores the built site and publisher state together, and checks the public files against the original fingerprint. It does not run retrieval or rebuild the site. If the artifact fails validation, the current site stays live. If the public check fails, inspect the rollback run before starting a refresh. Once the restore passes, a normal refresh uses the restored feed and state as its starting point.
 
-If you change the schedule, update `on.schedule` in both workflows, `SCHEDULE` in [`config.py`](config.py), the hour and minute in [`schedule.py`](schedule.py), and the dashboard's [staleness check](../web/src/lib/feedStatus.ts). The pipeline labels a run with the most recent scheduled edition, so a manual run or push between scheduled times can republish the same edition. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
+If you change the schedule, update `on.schedule` in the refresh and feed-health workflows, `SCHEDULE` in [`config.py`](config.py), the hour and minute in [`schedule.py`](schedule.py), and the dashboard's [staleness check](../web/src/lib/feedStatus.ts). The pipeline labels a run with the most recent scheduled edition, so a manual run or push between scheduled times can republish the same edition. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)

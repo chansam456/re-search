@@ -10,6 +10,8 @@ A profile sets which arXiv categories ReSearch fetches, which keywords it uses t
 
 Use `arxiv_categories` for category IDs and `[topics]` for the labels and phrases you want to match. For Semantic Scholar recommendations, add seed tables as shown in the [seed paper setup guide](../pipeline/seeds/README.md).
 
+Keep `seed_papers = []` to disable seed-based discovery. To add seeds, replace the empty list with `[[seed_papers]]` tables. If you omit the field entirely, ReSearch reads the legacy seed file.
+
 ```toml
 arxiv_categories = ["cs.RO", "cs.CV"]
 seed_papers = []
