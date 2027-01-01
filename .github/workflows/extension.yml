@@ -1,0 +1,90 @@
+name: Package Firefox extension
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Check the release version
+        id: version
+        run: |
+          version=$(node -p 'require("./web/extension/manifest.json").version')
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The Firefox manifest version must have three numeric components."
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The release tag must be v$version to match the Firefox manifest."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: npm --prefix web ci
+
+      - name: Test and lint the web source
+        run: |
+          npm --prefix web test
+          npm --prefix web run lint
+
+      - name: Build and lint the Firefox bundle
+        run: |
+          npm --prefix web run build:firefox
+          npx --yes web-ext@10.10.0 lint --source-dir web/dist-firefox --self-hosted
+
+      - name: Create the Mozilla submission archives
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          artifacts="$RUNNER_TEMP/firefox-release"
+          mkdir -p "$artifacts"
+          bundle="research-$VERSION-unsigned.zip"
+          source="research-$VERSION-source.zip"
+          (cd web/dist-firefox && zip -qr "$artifacts/$bundle" .)
+          git archive --format=zip --output="$artifacts/$source" HEAD LICENSE README.md docs/firefox-release.md web
+          cat > "$artifacts/BUILD.md" <<EOF
+          # Build ReSearch for Firefox
+
+          Source commit: $(git rev-parse HEAD)
+
+          Use Node.js $(node --version). Run these commands from the extracted archive.
+
+          \`\`\`sh
+          npm --prefix web ci
+          npm --prefix web run build:firefox
+          \`\`\`
+
+          Find the compiled extension in \`web/dist-firefox/\`.
+          EOF
+          (
+            cd "$artifacts"
+            zip -q "$source" BUILD.md
+            sha256sum "$bundle" "$source" > SHA256SUMS
+          )
+
+      - name: Upload the submission archives
+        uses: actions/upload-artifact@v6
+        with:
+          name: research-firefox-${{ steps.version.outputs.version }}
+          path: |
+            ${{ runner.temp }}/firefox-release/*.zip
+            ${{ runner.temp }}/firefox-release/SHA256SUMS
+          if-no-files-found: error
