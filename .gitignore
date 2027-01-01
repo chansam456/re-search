@@ -28,6 +28,7 @@ __pycache__/
 .audit
 *.md
 !AGENTS.md
+!/docs/firefox-release.md
 !/pipeline/README.md
 !/pipeline/seeds/README.md
 !/profiles/README.md

@@ -37,6 +37,14 @@ Click **Preferences** on the new tab to change dark mode or the Maple season, or
 
 After restarting Firefox, repeat steps 3 and 4 to load the add-on again. [Mozilla's temporary installation guide](https://extensionworkshop.com/documentation/develop/temporary-installation-in-firefox/)
 
+### Install a signed release
+
+Download the signed `.xpi` from GitHub Releases. In Firefox, open `about:addons` and choose **Install Add-on From File…** from the gear menu. Select the XPI and confirm the installation. Open a new tab to see your feed. [GitHub Releases](https://github.com/chansam456/re-search/releases)
+
+To update, install the newer XPI over the existing add-on. Firefox keeps your reading data.
+
+Maintainers can follow the [Firefox release checklist](docs/firefox-release.md).
+
 ## Firefox privacy
 
 ReSearch downloads the shared feed and candidate pool from GitHub Pages. Saved and read papers, feedback and preferences stay in Firefox storage. ReSearch writes a backup only when you export one.
