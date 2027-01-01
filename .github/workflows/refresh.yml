@@ -20,6 +20,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      edition: ${{ steps.publication-settings.outputs.edition }}
+      quota: ${{ steps.publication-settings.outputs.quota }}
+      fingerprint: ${{ steps.validate-publication.outputs.fingerprint }}
     permissions:
       contents: read
       pages: read
@@ -67,11 +71,24 @@ jobs:
           npm --prefix web test
           npm --prefix web run lint
 
+      - name: Set publication edition and quota
+        id: publication-settings
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          from datetime import datetime, timezone
+          from pipeline.config import SETTINGS
+          from pipeline.schedule import edition_time
+
+          print("edition=" + edition_time(datetime.now(timezone.utc)).date().isoformat())
+          print(f"quota={SETTINGS['quota']}")
+          PY
+
       - name: Generate the first feed
         env:
+          EDITION: ${{ steps.publication-settings.outputs.edition }}
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
         if: ${{ inputs.bootstrap }}
-        run: python -m pipeline --bootstrap --out web/public/data/feed.json
+        run: python -m pipeline --bootstrap --edition "$EDITION" --out web/public/data/feed.json
 
       - name: Refresh the published feed
         if: ${{ !inputs.bootstrap }}
@@ -87,20 +104,38 @@ jobs:
               --output .local/state.json
           fi
           python -m pipeline \
+            --edition "$EDITION" \
             --previous .local/previous.json \
             --out web/public/data/feed.json
         env:
+          EDITION: ${{ steps.publication-settings.outputs.edition }}
           PAGES_URL: ${{ steps.pages.outputs.base_url }}
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
+
+      - name: Report generated feed status
+        run: |
+          set -o pipefail
+          python -m pipeline.report web/public/data/feed.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate publication before deployment
+        id: validate-publication
+        env:
+          EDITION: ${{ steps.publication-settings.outputs.edition }}
+          QUOTA: ${{ steps.publication-settings.outputs.quota }}
+        run: |
+          fingerprint=$(node web/scripts/validate-publication.mjs --directory web/public/data \
+            --edition "$EDITION" --quota "$QUOTA")
+          printf 'fingerprint=%s\n' "$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Compare against fixed seeds for four editions
         if: ${{ !inputs.bootstrap }}
         continue-on-error: true
         env:
+          EDITION: ${{ steps.publication-settings.outputs.edition }}
           SEMANTIC_SCHOLAR_API_KEY: ${{ secrets.SEMANTIC_SCHOLAR_API_KEY }}
         run: |
           if python -c "import json,sys; s=json.load(open('web/public/data/state.json')); f=json.load(open('web/public/data/feed.json')); sys.exit(f['sourceStatus']['scholar'] == 'disabled' or s['editionId'] not in s['comparisonEditions'])"; then
-            python -m pipeline --baseline --previous .local/previous.json
+            python -m pipeline --baseline --edition "$EDITION" --previous .local/previous.json
           fi
 
       - name: Save comparison for review
@@ -122,10 +157,13 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist
+          retention-days: 30
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     permissions:
       pages: write
       id-token: write
@@ -137,3 +175,50 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
+
+  smoke:
+    needs: [build, deploy]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Verify the public publication
+        env:
+          PAGES_URL: ${{ needs.deploy.outputs.page_url }}
+          EDITION: ${{ needs.build.outputs.edition }}
+          QUOTA: ${{ needs.build.outputs.quota }}
+          FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
+        run: |
+          for delay in 0 5 15; do
+            sleep "$delay"
+            if node web/scripts/validate-publication.mjs --url "${PAGES_URL%/}/data/" \
+              --edition "$EDITION" --quota "$QUOTA" --fingerprint "$FINGERPRINT"; then
+              exit 0
+            fi
+          done
+          exit 1
+
+      - name: Record the verified publication
+        env:
+          EDITION: ${{ needs.build.outputs.edition }}
+          QUOTA: ${{ needs.build.outputs.quota }}
+          FINGERPRINT: ${{ needs.build.outputs.fingerprint }}
+        run: |
+          jq -n --arg edition "$EDITION" --arg quota "$QUOTA" --arg fingerprint "$FINGERPRINT" \
+            '{edition: $edition, quota: $quota, fingerprint: $fingerprint}' > verified-publication.json
+
+      - name: Upload the verification record
+        uses: actions/upload-artifact@v6
+        with:
+          name: verified-publication
+          path: verified-publication.json
+          retention-days: 30
+          if-no-files-found: error

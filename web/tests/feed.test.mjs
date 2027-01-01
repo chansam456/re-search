@@ -34,6 +34,29 @@ test('legacy feed needs no candidate request', async () => {
   assert.equal(await loadCandidatePool(base, feed, signal(), () => assert.fail('unexpected request')), null)
 })
 
+test('rejects candidate pools from a different publication of the same edition', async () => {
+  const legacyPool = JSON.parse(await readFixture(publishedFeed.candidateUrl))
+  const first = await loadFeed(base, signal(), respond({ ...publishedFeed, publicationId: 'first' }))
+  const second = await loadFeed(base, signal(), respond({ ...publishedFeed, publicationId: 'second' }))
+  const firstPool = { ...legacyPool, publicationId: first.publicationId }
+  const secondPool = { ...legacyPool, publicationId: second.publicationId }
+
+  await assert.rejects(loadCandidatePool(base, first, signal(), respond(secondPool)), /Stale candidate publication/)
+  await assert.rejects(loadCandidatePool(base, second, signal(), respond(firstPool)), /Stale candidate publication/)
+  await assert.rejects(loadCandidatePool(base, first, signal(), respond(legacyPool)), /Stale candidate publication/)
+  await assert.rejects(loadCandidatePool(base, publishedFeed, signal(), respond(firstPool)), /Stale candidate publication/)
+  assert.deepEqual(await loadCandidatePool(base, first, signal(), respond(firstPool)), firstPool)
+})
+
+test('rejects malformed publication IDs in feed and candidate data', async () => {
+  const legacyPool = JSON.parse(await readFixture(publishedFeed.candidateUrl))
+  for (const publicationId of [null, 42, '', ' ']) {
+    await assert.rejects(loadFeed(base, signal(), respond({ ...publishedFeed, publicationId })), /Invalid feed/)
+    await assert.rejects(loadCandidatePool(base, publishedFeed, signal(),
+      respond({ ...legacyPool, publicationId })), /Invalid candidate/)
+  }
+})
+
 test('rejects malformed JSON and unsafe paper links', async () => {
   await assert.rejects(loadFeed(base, signal(), async () => new Response('{')), SyntaxError)
   const paper = { ...publishedFeed.items[0], pdfUrl: 'javascript:alert(1)' }

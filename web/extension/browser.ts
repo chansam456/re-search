@@ -8,7 +8,7 @@ type FirefoxEvent<Listener> = {
   removeListener(listener: Listener): void
 }
 
-export type FirefoxPermissions = { permissions?: string[]; origins?: string[] }
+export type FirefoxPermissions = { permissions?: string[]; origins?: string[]; data_collection?: string[] }
 type PermissionListener = (permissions: FirefoxPermissions) => void
 export type HistoryRemoval = { allHistory: boolean; urls: string[] }
 
@@ -23,6 +23,7 @@ export type FirefoxStorage = {
 export type FirefoxBrowser = {
   storage: FirefoxStorage
   permissions: {
+    getAll(): Promise<FirefoxPermissions>
     contains(permissions: FirefoxPermissions): Promise<boolean>
     request(permissions: FirefoxPermissions): Promise<boolean>
     onAdded: FirefoxEvent<PermissionListener>

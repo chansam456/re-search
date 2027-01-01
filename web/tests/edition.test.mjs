@@ -72,6 +72,7 @@ test('reuses ordered choices across reloads and aliases, then reranks missing or
 
 test('repairs venue coverage after a same-edition refresh and preserves reading history', () => {
   const { feed, pool } = fixture()
+  feed.publicationId = pool.publicationId = 'first'
   const venues = ['NeurIPS', 'ICML', 'ICLR', 'CVPR']
   Object.assign(pool.settings, { quota: 4, venueMinimum: 1, venues })
   for (const id of pool.lists.conference) pool.papers[id].evidence[0].method = 'NeurIPS'
@@ -84,8 +85,10 @@ test('repairs venue coverage after a same-edition refresh and preserves reading 
   for (const [index, venue] of venues.entries()) {
     pool.papers[pool.lists.conference[index]].evidence[0].method = venue
   }
-  const refreshed = applyReadingAction(reading, { type: 'open-publication', feed, pool })
-  const picks = selectEdition(feed, pool, refreshed)
+  const nextFeed = { ...feed, publicationId: 'second' }
+  const nextPool = { ...pool, publicationId: 'second' }
+  const refreshed = applyReadingAction(reading, { type: 'open-publication', feed: nextFeed, pool: nextPool })
+  const picks = selectEdition(nextFeed, nextPool, refreshed)
   assert.deepEqual(picks.filter(item => item.bucket === 'conference')
     .map(item => item.evidence[0].method), venues)
   assert.deepEqual(picks.map(item => item.id), refreshed.editions[feed.editionId].map(item => item.id))

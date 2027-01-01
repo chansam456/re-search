@@ -23,11 +23,16 @@ async function fetchJson(url: URL, signal: AbortSignal, request: typeof fetch): 
   return data
 }
 
+function hasValidPublicationId(value: unknown): boolean {
+  return value === undefined || (typeof value === 'string' && value.trim().length > 0)
+}
+
 export async function loadFeed(baseUrl: URL, signal: AbortSignal, request = fetch): Promise<Feed> {
   const data = await fetchJson(new URL('feed.json', baseUrl), signal, request)
   if (!isRecord(data) || !isDate(data.generatedAt) || !Array.isArray(data.items) ||
     !data.items.every(isPaper) ||
     new Set(data.items.map(paper => paper.id)).size !== data.items.length || (data.editionId !== undefined && !isEditionId(data.editionId)) ||
+    !hasValidPublicationId(data.publicationId) ||
     (data.candidateUrl !== undefined && (typeof data.candidateUrl !== 'string' || !data.candidateUrl.trim())) ||
     (data.aliases !== undefined && !isStringMap(data.aliases)) ||
     (data.archives !== undefined && !isStringMap(data.archives)) ||
@@ -38,7 +43,7 @@ export async function loadFeed(baseUrl: URL, signal: AbortSignal, request = fetc
 }
 
 function isPool(data: unknown): data is Pool {
-  if (!isRecord(data) || !isEditionId(data.editionId)) return false
+  if (!isRecord(data) || !isEditionId(data.editionId) || !hasValidPublicationId(data.publicationId)) return false
   const { papers, lists, settings } = data
   if (!isRecord(papers) || !isRecord(lists) || !isRecord(settings)) return false
   const { weights, quota, venueMinimum, exploration, negativePenalty, historyDays } = settings
@@ -59,5 +64,6 @@ export async function loadCandidatePool(
   const data = await fetchJson(resolveCandidate(baseUrl, feed.candidateUrl), signal, request)
   if (!isPool(data)) throw new Error('Invalid candidate data')
   if (data.editionId !== feed.editionId) throw new Error('Stale candidate data')
+  if (data.publicationId !== feed.publicationId) throw new Error('Stale candidate publication')
   return data
 }

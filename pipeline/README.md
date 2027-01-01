@@ -79,10 +79,12 @@ python -m pipeline --bootstrap \
 
 `--bootstrap` starts with empty feed history. To carry history forward, use `--previous PATH` with a previous `feed.json` and its matching `state.json` beside it. Use `--edition YYYY-MM-DD` to set the edition date explicitly.
 
+Each refresh assigns a new `publicationId` to the feed, candidate pool and publisher state. A refresh of the same scheduled edition keeps its `editionId`. The browser checks the feed against its candidate pool, and the publisher checks the prior feed against its state. Legacy pairs without publication IDs still use the edition date.
+
 | Output | What it contains |
 | --- | --- |
 | `feed.json` | The default picks, source counts and status, paper ID aliases, and links to the candidate pool and available archives. |
-| `candidates-YYYY-MM-DD.json` | Candidates, per-source lists, embeddings, scoring signals, and the settings the browser uses to rerank. |
+| `candidates-YYYY-MM-DD-<publicationId>.json` | Candidates, per-source lists, embeddings, scoring signals, and the settings the browser uses to rerank. The feed points to this file through `candidateUrl`. |
 | `state.json` | Publisher history, arXiv checkpoints, aliases, sampled seed IDs, and reserve candidates for future runs. |
 | `archive-<venue>.json` | Available conference catalogs for browsing. |
 
@@ -90,4 +92,18 @@ python -m pipeline --bootstrap \
 
 [Refresh ReSearch](../.github/workflows/refresh.yml) runs on Mondays and Thursdays at 14:17 UTC (`17 14 * * 1,4`). Pushes to `main` and manual runs also trigger it. The workflow restores caches, runs tests, fetches the previous publication, and publishes the new website and JSON to GitHub Pages. For the first publication, run **Refresh ReSearch** manually with **Start with an empty feed history** checked. Leave it unchecked for normal refreshes.
 
-If you change the schedule, update both the workflow and the pipeline's edition clock. Change `on.schedule` in `refresh.yml`, then update `SCHEDULE` in [`config.py`](config.py) for the new weekdays and the hour and minute in `edition_time()` in [`__main__.py`](__main__.py). Python numbers weekdays from Monday `0` through Sunday `6`. The pipeline labels a run with the most recent scheduled edition, so a manual run or push between scheduled times can republish the same edition. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
+Before deployment, Actions validates the staged feed, candidate pool, state and every declared archive. It requires the scheduled edition for that run, matching publication IDs and a full arXiv and conference allocation at the configured quota. Cached picks count toward the quota. Semantic Scholar is optional. The validator reports source status and conference venue shortages in the log. If validation or the subsequent build fails, Actions skips deployment and Pages continues serving the previous publication.
+
+After deployment, Actions fetches the same JSON files from Pages and compares a fingerprint of their contents with the validated build. The smoke check retries to allow for propagation. A passing check saves a verification record. Both the record and the original Pages artifact have a 30-day retention period.
+
+The refresh job summary reports source status, the number of picks per source, and each conference catalog's year, last validated edition date, age and paper count. An age of seven days means the catalog is due for another check. The summary counts enrichment warnings by stage. The refresh log has the individual warnings.
+
+[Check published feed health](../.github/workflows/feed-health.yml) reads the public feed on Tuesdays and Fridays at 14:37 UTC, after the 24-hour grace period for the Monday and Thursday editions. It reports the same details for the live publication and fails if the feed is overdue or unreadable. A new refresh timestamp on an older edition still counts as overdue. Older publications show unknown catalog ages and mark enrichment diagnostics as unavailable.
+
+### Restore a verified publication
+
+In **Actions → Roll back ReSearch Pages → Run workflow**, use the `main` branch. Leave the run ID blank to restore the latest successful refresh, or enter an earlier successful refresh run ID if you need to undo a publication that passed its smoke check. The source run must have both its Pages artifact and verification record. Runs from before the verification record was added and runs with expired artifacts cannot be restored.
+
+The workflow validates the old artifact before deploy, restores the built site and publisher state together, and checks the public files against the original fingerprint. It does not run retrieval or rebuild the site. If the artifact fails validation, the current site stays live. If the public check fails, inspect the rollback run before starting a refresh. Once the restore passes, a normal refresh uses the restored feed and state as its starting point.
+
+If you change the schedule, update `on.schedule` in both workflows, `SCHEDULE` in [`config.py`](config.py), the hour and minute in [`schedule.py`](schedule.py), and the dashboard's [staleness check](../web/src/lib/feedStatus.ts). The pipeline labels a run with the most recent scheduled edition, so a manual run or push between scheduled times can republish the same edition. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)

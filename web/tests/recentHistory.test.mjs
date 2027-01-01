@@ -72,10 +72,11 @@ test('allows only whole-day preferences from 1 to 365', () => {
   for (const value of [undefined, '30', 0, 1.5, 366, Infinity, NaN]) assert.equal(isRecentDays(value), false)
 })
 
-test('requests arXiv host access only after checking its separate permission', async () => {
+test('checks and requests both arXiv host access and browsing activity consent', async () => {
   const calls = []
   const history = createFirefoxRecentHistory({
     permissions: {
+      getAll: async () => ({ data_collection: ['browsingActivity'] }),
       contains: async value => { calls.push(['contains', value]); return false },
       request: async value => { calls.push(['request', value]); return true },
     },
@@ -84,9 +85,35 @@ test('requests arXiv host access only after checking its separate permission', a
   assert.equal(await history.hasMetadataPermission(), false)
   assert.equal(await history.requestMetadataPermission(), true)
   assert.deepEqual(calls, [
-    ['contains', { origins: ['https://export.arxiv.org/*'] }],
-    ['request', { origins: ['https://export.arxiv.org/*'] }],
+    ['contains', { origins: ['https://export.arxiv.org/*'], data_collection: ['browsingActivity'] }],
+    ['request', { origins: ['https://export.arxiv.org/*'], data_collection: ['browsingActivity'] }],
   ])
+})
+
+test('requires browsing activity consent even when arXiv host access persists', async () => {
+  let granted = { origins: ['https://export.arxiv.org/*'], data_collection: ['browsingActivity'] }
+  const history = createFirefoxRecentHistory({
+    permissions: { getAll: async () => granted, contains: async () => true },
+    storage: { local: { get: async () => ({}) } },
+  })
+  assert.equal(await history.hasMetadataPermission(), true)
+  granted = { ...granted, data_collection: [] }
+  assert.equal(await history.hasMetadataPermission(), false)
+  delete granted.data_collection
+  assert.equal(await history.hasMetadataPermission(), false)
+})
+
+test('can unsubscribe after Firefox invalidates the history event on revocation', () => {
+  const listener = () => {}
+  const event = {
+    addListener() {},
+    removeListener() { throw new Error('History access was revoked') },
+  }
+  const browser = { history: { onVisitRemoved: event } }
+  const unsubscribe = createFirefoxRecentHistory(browser).subscribeRemovals(listener)
+  assert.throws(unsubscribe, /History access was revoked/)
+  delete browser.history
+  assert.doesNotThrow(unsubscribe)
 })
 
 test('resolves missing arXiv titles and authors without replacing a history title', async () => {

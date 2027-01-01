@@ -5,7 +5,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from pipeline.config import VENUES
+from pipeline.config import CATALOG_REFRESH_DAYS, VENUES
+from pipeline.diagnostics import enrichment_warning
 from pipeline.merge import normalize
 from pipeline.models import Result
 from pipeline.sources.arxiv import fetch_by_ids
@@ -95,7 +96,7 @@ def retrieve(client, now, cache):
         path = cache / f"{venue}.json"
         old = read(path, {})
         catalog = old.get("papers", [])
-        if not catalog or (now.date() - date.fromisoformat(old["checked"])).days >= 7:
+        if not catalog or (now.date() - date.fromisoformat(old["checked"])).days >= CATALOG_REFRESH_DAYS:
             failures = []
             updated = False
             for year in range(now.year, max(now.year - 3, old.get("year", 0) - 1), -1):
@@ -109,7 +110,8 @@ def retrieve(client, now, cache):
                         if len(unique) < max(100, len(catalog) * .8):
                             raise ValueError(f"incomplete catalog ({len(unique)})")
                         catalog = list(unique.values())
-                        save(path, {"year": year, "checked": now.date().isoformat(), "papers": catalog})
+                        old = {"year": year, "checked": now.date().isoformat(), "papers": catalog}
+                        save(path, old)
                         updated = True
                         break
                     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
@@ -122,7 +124,8 @@ def retrieve(client, now, cache):
             paper["evidence"] = [{"source": "conference", "method": venue,
                                   "firstSeen": now.date().isoformat(), "url": paper["url"]}]
         result.papers.extend(catalog)
-        result.checkpoint[venue] = len(catalog)
+        if catalog:
+            result.checkpoint[venue] = {"year": old["year"], "checked": old["checked"], "papers": len(catalog)}
     return result
 
 
@@ -140,7 +143,8 @@ def add_abstracts(client, candidates, cache):
         if url not in abstracts:
             try:
                 rows = Elements(client.request(url).text, {"div", "p", "h4"}).rows
-            except httpx.HTTPError:
+            except httpx.HTTPError as error:
+                enrichment_warning("conferenceAbstracts", f"{paper['id']}: {type(error).__name__}")
                 continue
             follows_heading = False
             for tag, attrs, text, _ in rows:
@@ -171,7 +175,8 @@ def add_arxiv_ids(client, papers, cache):
             response = client.request("https://arxiv.org/search/", params={
                 "query": paper["title"], "searchtype": "title",
             })
-        except httpx.HTTPError:
+        except httpx.HTTPError as error:
+            enrichment_warning("conferenceArxiv", f"{paper['id']}: {type(error).__name__}")
             continue
         links = Elements(response.text, {"a"}).rows
         ids = {match[1] for _, _, _, urls in links for link in urls

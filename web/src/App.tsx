@@ -7,6 +7,7 @@ import type { Paper, Feed, Bucket, Pool } from './lib/papers'
 import { paperSourceUrl } from './lib/papers'
 import { buckets } from './lib/ranking'
 import { loadFeed, loadCandidatePool } from './lib/feed'
+import { isEditionStale, sourceIssueDescriptions, sourceNotices } from './lib/feedStatus'
 import { existingEdition } from './lib/history'
 import { hydrateReadingSnapshot, publishedPaperResolver } from './lib/readingState'
 import type { ReadingSnapshot, ReadingStore } from './lib/readingState'
@@ -24,6 +25,38 @@ const extensionViews = ['Suggested', 'Saved', 'Read', 'Recent', 'Less like this'
 type View = (typeof extensionViews)[number]
 
 const labels = { scholar: 'Semantic Scholar', conference: 'Conferences', arxiv: 'arXiv' }
+const editionDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' })
+const refreshTime = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+})
+
+function FeedNotices({ feed, quota }: { feed: Feed; quota?: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(timer)
+  }, [])
+
+  const stale = isEditionStale(feed.editionId, now)
+  const notices = sourceNotices(feed, quota)
+  const incomplete = notices.some(notice => notice.shortage)
+  if (!stale && notices.length === 0) return null
+  return (
+    <div className="feed-notice" role="status">
+      {stale && <p><strong>Edition is out of date.</strong> The next scheduled edition is overdue.</p>}
+      {incomplete && <p><strong>Incomplete edition.</strong></p>}
+      {notices.length > 0 && <ul>
+        {notices.map(({ bucket, shortage, issue }) => (
+          <li key={bucket}>
+            <strong>{labels[bucket]}.</strong>
+            {shortage && ` ${shortage.count} of ${shortage.quota} picks.`}
+            {issue && ` ${sourceIssueDescriptions[issue]}`}
+          </li>
+        ))}
+      </ul>}
+    </div>
+  )
+}
 
 function PaperAuthors({ paper }: { paper: Paper }) {
   const id = useId()
@@ -268,11 +301,11 @@ function RecentPapers({ history, state, metadataStatus, retry, papers, search, c
           <span className="source-chip" data-source="arxiv" aria-hidden="true">arXiv</span>
           <div className="recent-title-notice-copy">
             <h2 id="recent-title-notice-heading">Show paper titles</h2>
-            <p>Allow arXiv access to replace paper IDs with their titles.</p>
+            <p>ReSearch can send arXiv the IDs of papers from your Firefox history that are missing titles. arXiv returns their titles and authors. You can turn this off in the Firefox Add-ons Manager.</p>
           </div>
           <button className="theme-button recent-permission-button" type="button" disabled={requestingMetadata}
             onClick={() => void enableMetadata()}>
-            {requestingMetadata ? 'Requesting access…' : 'Enable paper titles'}
+            {requestingMetadata ? 'Requesting access…' : 'Allow arXiv title lookup'}
           </button>
         </aside>
       )}
@@ -313,6 +346,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
   const [publication, setPublication] = useState<Publication | null>(null)
   const [edition, setEdition] = useState<{ pool: Pool; items: Paper[] } | null>(null)
   const [failedRoot, setFailedRoot] = useState<URL | null>(null)
+  const [feedAttempt, retryFeed] = useState(0)
   const activePublication = publication?.root === dataRoot ? publication : null
   const feed = activePublication?.feed
   const pool = activePublication?.pool
@@ -349,7 +383,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
       if (!signal.aborted) setFailedRoot(dataRoot)
     })
     return () => controller.abort()
-  }, [dataRoot])
+  }, [dataRoot, feedAttempt])
 
   useEffect(() => {
     if (!feed || pool === undefined) return
@@ -542,7 +576,14 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
     <>
       <main>
         <header className="masthead">
-          {feed && <span className="refresh-time">Updated {new Date(feed.generatedAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>}
+          {feed && <div className="feed-dates">
+            {feed.editionId && <span>Edition <time dateTime={feed.editionId}>
+              {editionDate.format(new Date(feed.editionId))}
+            </time></span>}
+            <span>Last refresh <time dateTime={feed.generatedAt}>
+              {refreshTime.format(new Date(feed.generatedAt))}
+            </time></span>
+          </div>}
           {openPreferences ? (
             <button className="theme-button" type="button" onClick={showPreferences}>
               Preferences
@@ -674,7 +715,14 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
           )}
 
           {fallback && <p role="status">Showing the default edition. Personalization data is unavailable.</p>}
-          {error && <p className="empty" role="alert">{error}</p>}
+          {feed && <FeedNotices feed={feed} quota={pool?.settings.quota} />}
+          {error && <div className="feed-notice">
+            <p role="alert">{error}.</p>
+            <button className="theme-button" type="button" onClick={() => {
+              setFailedRoot(null)
+              retryFeed(attempt => attempt + 1)
+            }}>Retry feed</button>
+          </div>}
           {!feed && !error && <p className="empty" role="status">Loading papers…</p>}
           {feed && displayedPapers.length === 0 && (
             <div className="empty">

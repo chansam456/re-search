@@ -8,6 +8,7 @@ import pytest
 
 from pipeline import __main__ as refresh
 from pipeline.config import CATEGORIES
+from pipeline.diagnostics import enrichment_warning
 from pipeline.merge import merge_candidates
 from pipeline.profile import DEFAULT_PROFILE, load_topics
 from pipeline.sources import arxiv, conferences, cvpr, openreview, pmlr, semantic_scholar, virtual_program
@@ -305,7 +306,12 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch, scholar_seeds):
         assert feed["counts"] == {"arxiv": 10, "scholar": 10, "conference": 10}
         assert len(feed["archives"]) == 4
         assert len({p["id"] for p in feed["items"]}) == 30
-        assert all(len(ids) <= 50 for ids in read(tmp_path / feed["candidateUrl"], {})["lists"].values())
+        pool = read(tmp_path / feed["candidateUrl"], {})
+        saved_state = read(tmp_path / "state.json", {})
+        assert all(len(ids) <= 50 for ids in pool["lists"].values())
+        assert feed["publicationId"] == pool["publicationId"] == saved_state["publicationId"]
+        assert feed["editionId"] == pool["editionId"] == saved_state["editionId"]
+        assert feed["publicationId"] in feed["candidateUrl"]
         return feed
 
     first = run({}, {})
@@ -319,9 +325,13 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch, scholar_seeds):
     assert any(r.startswith("Cites ") for r in reasons)
     assert "Connected to 12 seed papers" in reasons
     replay = run(first, json.loads((tmp_path / "state.json").read_text()))
+    assert first["editionId"] == replay["editionId"]
+    assert first["publicationId"] != replay["publicationId"]
+    assert first["candidateUrl"] != replay["candidateUrl"]
+    assert pool == read(tmp_path / first["candidateUrl"], {})
     assert first["items"] == replay["items"]
     client.now += timedelta(days=4)
-    second = run(first, json.loads((tmp_path / "state.json").read_text()))
+    second = run(replay, json.loads((tmp_path / "state.json").read_text()))
     assert not {p["id"] for p in first["items"]}.intersection(p["id"] for p in second["items"])
 
 
@@ -332,6 +342,41 @@ def test_empty_refresh_preserves_site(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         refresh.publish(path, NOW, {}, {}, tmp_path, None, topics=TOPICS)
     assert path.read_text() == "previous"
+
+
+@pytest.mark.parametrize(("feed_fields", "state_fields", "valid"), [
+    ({"publicationId": "first"}, {"publicationId": "second"}, False),
+    ({"publicationId": "second"}, {"publicationId": "first"}, False),
+    ({"publicationId": "first"}, {}, False),
+    ({}, {"publicationId": "first"}, False),
+    ({"publicationId": None}, {"publicationId": None}, False),
+    ({"publicationId": ""}, {"publicationId": ""}, False),
+    ({"publicationId": "first"}, {"publicationId": "first"}, True),
+    ({}, {}, True),
+])
+def test_cli_checks_previous_publication_before_refresh(tmp_path, monkeypatch, feed_fields, state_fields, valid):
+    edition = NOW.date().isoformat()
+    feed = {"schemaVersion": 2, "editionId": edition, **feed_fields}
+    state = {"editionId": edition, **state_fields}
+    path = tmp_path / "feed.json"
+    path.write_text(json.dumps(feed))
+    path.with_name("state.json").write_text(json.dumps(state))
+    monkeypatch.setattr(sys, "argv", ["pipeline", "--previous", str(path), "--out", str(path)])
+    published = []
+
+    def record_publication(output, now, previous, state, *args, **kwargs):
+        published.append((previous, state))
+
+    monkeypatch.setattr(refresh, "publish", record_publication)
+
+    if valid:
+        refresh.main()
+        assert published == [(feed, state)]
+    else:
+        with pytest.raises(ValueError, match="Mismatched previous publication and state"):
+            refresh.main()
+        assert published == []
+        assert read(path, {}) == feed
 
 
 def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch, scholar_seeds):
@@ -348,8 +393,9 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch,
     ])
     client = FixtureClient()
     monkeypatch.setattr(refresh, "Client", lambda http: client)
-    for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
+    for name in ("enrich_embeddings", "enrich_affiliations"):
         monkeypatch.setattr(refresh, name, lambda *args, **kwargs: None)
+    monkeypatch.setattr(refresh, "enrich_citations", lambda *args: enrichment_warning("citations", "Rate limited"))
 
     refresh.main()
 
@@ -360,6 +406,10 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch,
     assert pool["papers"]["2612.00059"]["tags"] == ["Robot study 59"]
     assert pool["papers"]["2612.00000"]["tags"] == []
     assert client.samples == [["seed0"]]
+    assert feed["enrichmentWarnings"] == {"citations": 1}
+    assert all(catalog["checked"] == feed["editionId"] and catalog["papers"] >= 100
+               for catalog in feed["conferenceCatalogs"].values())
+    assert set(feed["conferenceCatalogs"]) == {"CVPR", "ICLR", "ICML", "NeurIPS"}
 
 
 def test_cli_default_profile_falls_back_to_legacy_seeds_until_cleared(tmp_path, monkeypatch, scholar_seeds):

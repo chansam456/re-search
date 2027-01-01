@@ -26,6 +26,7 @@ export type Paper = {
 
 export type Feed = {
   editionId?: string
+  publicationId?: string
   candidateUrl?: string
   aliases?: Record<string, string>
   archives?: Record<string, string>
@@ -41,6 +42,7 @@ type Evidence = {
 }
 export type Pool = {
   editionId: string
+  publicationId?: string
   papers: Record<string, Paper>
   lists: Record<Bucket, string[]>
   settings: {
