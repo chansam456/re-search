@@ -1,7 +1,24 @@
 from datetime import datetime
 
+import pytest
+
 from pipeline.diagnostics import count_enrichment_warnings, enrichment_warning
-from pipeline.report import publication_report
+from pipeline.report import publication_report, refresh_overdue
+
+
+@pytest.mark.parametrize(("now", "expected", "overdue"), [
+    ("2026-12-29T14:16:59Z", "2026-12-24", False),
+    ("2026-12-29T14:17:00Z", "2026-12-28", True),
+    ("2027-01-01T14:16:59Z", "2026-12-28", False),
+    ("2027-01-01T14:17:00Z", "2026-12-31", True),
+])
+def test_schedule_check_uses_the_due_edition_even_if_an_older_edition_was_just_refreshed(now, expected, overdue):
+    instant = datetime.fromisoformat(now)
+    previous = "2026-12-24" if instant.month == 12 else "2026-12-28"
+    due, stale = refresh_overdue({"editionId": previous, "generatedAt": now}, instant)
+    assert due.date().isoformat() == expected
+    assert stale is overdue
+    assert not refresh_overdue({"editionId": expected, "generatedAt": now}, instant)[1]
 
 
 def test_report_lists_source_counts_catalog_age_and_warning_counts():

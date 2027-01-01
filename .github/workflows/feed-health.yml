@@ -1,0 +1,39 @@
+name: Check published feed health
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Check after the Monday and Thursday editions' 24-hour grace period.
+    - cron: '37 14 * * 2,5'
+
+permissions:
+  contents: read
+  pages: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Read GitHub Pages configuration
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Check and report the public edition
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          set -o pipefail
+          feed="$RUNNER_TEMP/research-feed.json"
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            "${PAGES_URL%/}/data/feed.json?check=${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --output "$feed"
+          python -m pipeline.report "$feed" --check-schedule | tee -a "$GITHUB_STEP_SUMMARY"

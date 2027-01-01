@@ -1,12 +1,21 @@
-"""Summarize a feed publication."""
+"""Summarize a publication and optionally check the public refresh deadline."""
 
 import argparse
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 
 from pipeline.config import CATALOG_REFRESH_DAYS, SETTINGS, VENUES
 from pipeline.diagnostics import ENRICHMENT_STAGES
+from pipeline.schedule import edition_time
+
+
+def refresh_overdue(feed, now):
+    # Match the dashboard's one-day grace period.
+    due = edition_time(now - timedelta(days=1))
+    edition = date.fromisoformat(feed["editionId"])
+    generated = datetime.fromisoformat(feed["generatedAt"])
+    return due, edition < due.date() or generated < due
 
 
 def number(value):
@@ -60,10 +69,17 @@ def publication_report(feed, now):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("feed", type=Path)
+    parser.add_argument("--check-schedule", action="store_true",
+                        help="Fail if the latest edition due after the one-day grace period is missing")
     args = parser.parse_args()
     now = datetime.now(timezone.utc)
     feed = json.loads(args.feed.read_text())
     print(publication_report(feed, now))
+    if args.check_schedule:
+        due, overdue = refresh_overdue(feed, now)
+        print(f"\n**Schedule check:** {'Overdue' if overdue else 'Up to date'}. "
+              f"Expected edition {due.date().isoformat()} or newer.")
+        return int(overdue)
     return 0
 
 
