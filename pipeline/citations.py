@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from pipeline.diagnostics import enrichment_warning
 from pipeline.sources.common import Client
 
 
@@ -70,5 +71,5 @@ def enrich_citations(papers: list[dict], previous: list[dict], client=None) -> N
                 paper["references"] = sorted(references)
                 paper["referencesCheckedAt"] = now.isoformat()
         except (httpx.HTTPError, ValueError, AttributeError, TypeError) as error:
-            print(f"Skipping remaining citation lookups: {error}")
+            enrichment_warning("citations", f"Skipping remaining citation lookups: {error}")
             break

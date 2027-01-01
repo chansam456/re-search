@@ -1,7 +1,7 @@
 """Build a twice-weekly static edition with independently recoverable sources."""
 import argparse
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,24 +12,17 @@ import httpx
 
 from pipeline.affiliations import enrich_affiliations
 from pipeline.citations import enrich_citations
-from pipeline.config import CATEGORIES, HISTORY_DAYS, SCHEDULE, SETTINGS, VENUES
+from pipeline.config import CATEGORIES, HISTORY_DAYS, SETTINGS, VENUES
+from pipeline.diagnostics import count_enrichment_warnings
 from pipeline.embeddings import enrich_embeddings
 from pipeline.merge import merge_candidates
 from pipeline.models import Result
 from pipeline.profile import DEFAULT_PROFILE, load_profile
 from pipeline.evaluate import compare
+from pipeline.schedule import edition_time
 from pipeline.select import build_pool, score_seeds, select_edition
 from pipeline.sources import arxiv, conferences, semantic_scholar
 from pipeline.sources.common import Client, read, save
-
-
-def edition_time(now, override=None):
-    day = date.fromisoformat(override) if override else now.date()
-    scheduled = datetime(day.year, day.month, day.day, 14, 17, tzinfo=timezone.utc)
-    if not override:
-        while scheduled > now or scheduled.weekday() not in SCHEDULE:
-            scheduled -= timedelta(days=1)
-    return scheduled
 
 
 def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORIES, seed_papers=None):
@@ -92,6 +85,10 @@ def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORI
             if rows:
                 status = "cached"
                 cached = len(rows)
+            else:
+                state["conferenceCatalogs"] = {}
+        else:
+            state["conferenceCatalogs"] = result.checkpoint
         if result.errors:
             print(f"{name}: {len(result.errors)} warnings, first: {result.errors[0]}")
         print(f"{name}: {len(rows) - cached} fetched, {cached} cached, {status}")
@@ -103,7 +100,8 @@ def collect(client, now, cache, state, baseline=False, arxiv_categories=CATEGORI
 
 
 def publish(output, now, previous, state, cache, client, baseline=False, *,
-            topics: dict[str, list[str]], arxiv_categories=CATEGORIES, seed_papers=None):
+            topics: dict[str, list[str]], arxiv_categories=CATEGORIES, seed_papers=None,
+            enrichment_warnings=None):
     edition = now.date().isoformat()
     print(f"Building edition {edition}", flush=True)
     identities = state.setdefault("identities", {})
@@ -196,6 +194,8 @@ def publish(output, now, previous, state, cache, client, baseline=False, *,
         "schemaVersion": 2, "editionId": edition, "publicationId": publication_id,
         "generatedAt": datetime.now(timezone.utc).isoformat(),
         "items": items, "sourceStatus": statuses, "archives": {},
+        "conferenceCatalogs": state.get("conferenceCatalogs", {}),
+        "enrichmentWarnings": dict(enrichment_warnings or {}),
         "aliases": {key: value for key, value in aliases.items() if key != value},
         "counts": {name: counts[name] for name in SETTINGS["weights"]},
         "candidateUrl": f"candidates-{edition}-{publication_id}.json",
@@ -274,9 +274,10 @@ def main():
             copytree(args.cache, baseline_cache, dirs_exist_ok=True,
                      ignore=lambda path, names: {"scholar-pool.json"})
         args.cache = baseline_cache
-    with httpx.Client(timeout=30, follow_redirects=True) as http:
+    with count_enrichment_warnings() as warnings, httpx.Client(timeout=30, follow_redirects=True) as http:
         publish(args.out, now, previous, state, args.cache, Client(http), args.baseline,
-                topics=profile.topics, arxiv_categories=profile.arxiv_categories, seed_papers=profile.seed_papers)
+                topics=profile.topics, arxiv_categories=profile.arxiv_categories, seed_papers=profile.seed_papers,
+                enrichment_warnings=warnings)
     if args.baseline:
         compare(published_path, args.out, Path(".local/comparison.json"))
 

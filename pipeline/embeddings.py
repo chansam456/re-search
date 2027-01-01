@@ -2,6 +2,8 @@
 
 import math
 
+from pipeline.diagnostics import enrichment_warning
+
 MODEL = "allenai/specter2"
 BASE = "allenai/specter2_base"
 BATCH_SIZE = 8
@@ -68,4 +70,4 @@ def enrich_embeddings(papers: list[dict], previous: list[dict]) -> None:
             paper["embedding"] = compact_vector(vector)
             paper["embeddingModel"] = MODEL
     except (ImportError, OSError, RuntimeError, ValueError) as error:
-        print(f"Embedding generation unavailable, retrying next refresh: {error}")
+        enrichment_warning("embeddings", f"Embedding generation unavailable. Will retry next refresh: {error}")

@@ -96,10 +96,12 @@ Before deployment, Actions validates the staged feed, candidate pool, state and 
 
 After deployment, Actions fetches the same JSON files from Pages and compares a fingerprint of their contents with the validated build. The smoke check retries to allow for propagation. A passing check saves a verification record. Both the record and the original Pages artifact have a 30-day retention period.
 
+The refresh job summary reports source status, the number of picks per source, and each conference catalog's year, last validated edition date, age and paper count. An age of seven days means the catalog is due for another check. The summary counts enrichment warnings by stage. The refresh log has the individual warnings.
+
 ### Restore a verified publication
 
 In **Actions → Roll back ReSearch Pages → Run workflow**, use the `main` branch. Leave the run ID blank to restore the latest successful refresh, or enter an earlier successful refresh run ID if you need to undo a publication that passed its smoke check. The source run must have both its Pages artifact and verification record. Runs from before the verification record was added and runs with expired artifacts cannot be restored.
 
 The workflow validates the old artifact before deploy, restores the built site and publisher state together, and checks the public files against the original fingerprint. It does not run retrieval or rebuild the site. If the artifact fails validation, the current site stays live. If the public check fails, inspect the rollback run before starting a refresh. Once the restore passes, a normal refresh uses the restored feed and state as its starting point.
 
-If you change the schedule, update both the workflow and the pipeline's edition clock. Change `on.schedule` in `refresh.yml`, then update `SCHEDULE` in [`config.py`](config.py) for the new weekdays and the hour and minute in `edition_time()` in [`__main__.py`](__main__.py). Python numbers weekdays from Monday `0` through Sunday `6`. The pipeline labels a run with the most recent scheduled edition, so a manual run or push between scheduled times can republish the same edition. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
+If you change the schedule, update `on.schedule` in `refresh.yml`, `SCHEDULE` in [`config.py`](config.py), the hour and minute in [`schedule.py`](schedule.py), and the dashboard's [staleness check](../web/src/lib/feedStatus.ts). The pipeline labels a run with the most recent scheduled edition, so a manual run or push between scheduled times can republish the same edition. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)

@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from pipeline.diagnostics import enrichment_warning
 from pipeline.sources.common import read, save
 
 
@@ -207,7 +208,7 @@ def enrich_affiliations(
                     try:
                         extracted = extract_affiliations(read_pdf_header(client, url), authors)
                     except Exception as error:
-                        print(f"Could not extract affiliations for {paper['id']}: {type(error).__name__}")
+                        enrichment_warning("affiliations", f"{paper['id']}: {type(error).__name__}")
                         continue
                     if any(extracted):
                         cached_pdfs[key] = extracted

@@ -1,6 +1,7 @@
 CATEGORIES = ["cs.LG", "cs.CL", "cs.AI", "cs.CV", "cs.RO", "cs.MA"]
 VENUES = ["CVPR", "ICLR", "ICML", "NeurIPS"]
 SCHEDULE = (0, 3)
+CATALOG_REFRESH_DAYS = 7
 DROPOUT = 0.5
 SAMPLES = 3
 HISTORY_DAYS = 90

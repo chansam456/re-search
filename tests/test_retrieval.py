@@ -8,6 +8,7 @@ import pytest
 
 from pipeline import __main__ as refresh
 from pipeline.config import CATEGORIES
+from pipeline.diagnostics import enrichment_warning
 from pipeline.merge import merge_candidates
 from pipeline.profile import DEFAULT_PROFILE, load_topics
 from pipeline.sources import arxiv, conferences, cvpr, openreview, pmlr, semantic_scholar, virtual_program
@@ -392,8 +393,9 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch,
     ])
     client = FixtureClient()
     monkeypatch.setattr(refresh, "Client", lambda http: client)
-    for name in ("enrich_embeddings", "enrich_affiliations", "enrich_citations"):
+    for name in ("enrich_embeddings", "enrich_affiliations"):
         monkeypatch.setattr(refresh, name, lambda *args, **kwargs: None)
+    monkeypatch.setattr(refresh, "enrich_citations", lambda *args: enrichment_warning("citations", "Rate limited"))
 
     refresh.main()
 
@@ -404,6 +406,10 @@ def test_cli_uses_custom_profile_to_prioritize_candidates(tmp_path, monkeypatch,
     assert pool["papers"]["2612.00059"]["tags"] == ["Robot study 59"]
     assert pool["papers"]["2612.00000"]["tags"] == []
     assert client.samples == [["seed0"]]
+    assert feed["enrichmentWarnings"] == {"citations": 1}
+    assert all(catalog["checked"] == feed["editionId"] and catalog["papers"] >= 100
+               for catalog in feed["conferenceCatalogs"].values())
+    assert set(feed["conferenceCatalogs"]) == {"CVPR", "ICLR", "ICML", "NeurIPS"}
 
 
 def test_cli_default_profile_falls_back_to_legacy_seeds_until_cleared(tmp_path, monkeypatch, scholar_seeds):

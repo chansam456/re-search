@@ -7,6 +7,7 @@ import httpx
 
 from pipeline.affiliations import AUTHOR_LIMIT
 from pipeline.config import CATEGORIES
+from pipeline.diagnostics import enrichment_warning
 from pipeline.merge import normalize
 from pipeline.models import Result
 
@@ -79,7 +80,8 @@ def fetch_by_ids(client, ids):
             "id_list": ",".join(sorted(ids)), "max_results": len(ids),
         })
         return parse_arxiv(response.content)
-    except (httpx.HTTPError, ValueError, KeyError, AttributeError, IndexError):
+    except (httpx.HTTPError, ValueError, KeyError, AttributeError, IndexError) as error:
+        enrichment_warning("arxivMetadata", f"Batch of {len(ids)} IDs: {type(error).__name__}")
         return []
 
 
