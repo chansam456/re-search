@@ -19,3 +19,11 @@ Keep `seed_papers = []` to run without seed-based recommendations. Profiles that
 ## Check your seeds
 
 [Preview an edition locally](../README.md#preview-an-edition-locally). Check `sourceStatus.scholar` and `counts.scholar` in the generated feed. If the run logs `Unresolved seed`, check the arXiv ID and copy the title from the matching Semantic Scholar record.
+
+### When Semantic Scholar is unavailable
+
+Seed discovery and citation enrichment make separate Semantic Scholar requests. An empty `seed_papers` list disables seed discovery, so the feed reports `scholar: disabled` and reserves no picks for it. The publisher still tries to enrich outgoing references for eligible papers. Both paths use `SEMANTIC_SCHOLAR_API_KEY` when it is available.
+
+If only some discovery calls succeed, the publisher can use the candidates it received and report `partial`. It also reuses cached seed graph results if a refresh request fails and can fill the bucket with eligible papers from the recent Scholar candidate pool. It reports `cached` when the entire bucket comes from that pool, or `failed` when no candidates survive. A shortage in the Scholar bucket can leave fewer than 10 Scholar picks. arXiv and conference picks can still publish if they pass their own validation.
+
+Citation enrichment reuses references for the same paper URL and checks again after seven days. When a batch fails, the publisher skips the rest of the citation requests for that run. It keeps previously known references and their last successful check time. Papers without known references remain usable without that metadata. The refresh logs and feed health report count citation warnings separately from the Scholar discovery status.

@@ -308,6 +308,10 @@ def test_bootstrap_replay_and_rotation(tmp_path, monkeypatch, scholar_seeds):
         assert len({p["id"] for p in feed["items"]}) == 30
         pool = read(tmp_path / feed["candidateUrl"], {})
         saved_state = read(tmp_path / "state.json", {})
+        assert feed["sourceStatus"]["scholar"] == "ok"
+        scholar_methods = {evidence["method"] for paper in pool["papers"].values()
+                           for evidence in paper["evidence"] if evidence["source"] == "scholar"}
+        assert {"recommendation", "reference", "followup"} <= scholar_methods
         assert all(len(ids) <= 50 for ids in pool["lists"].values())
         assert feed["publicationId"] == pool["publicationId"] == saved_state["publicationId"]
         assert feed["editionId"] == pool["editionId"] == saved_state["editionId"]
