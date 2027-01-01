@@ -1,24 +1,22 @@
 # ReSearch pipeline
 
-The pipeline builds the shared research feed and a larger candidate pool. Python fetches, deduplicates, and enriches papers. The publisher and the browser use the same ranking code to choose up to 30 papers per edition.
+The pipeline builds the shared feed and candidate pool. The publisher and browser use the same ranking code to pick up to 30 papers per edition.
 
 ## Paper sources
 
-| Bucket | Where the papers come from |
+| Bucket | Sources and fallbacks |
 | --- | --- |
-| arXiv | The Atom API at `export.arxiv.org/api/query`, queried by category from the selected [TOML profile](../profiles/default.toml). The first run looks back seven days. Later runs resume from each category's last successful checkpoint with a one-day overlap. |
-| Conferences | CVPR tries CVF Open Access, a [pinned mirror of the 2026 main proceedings](https://github.com/firetix/awesome-cvpr-2026-papers/tree/3d707941cd0a97065f165aec22a8847d3b301a98), then the official CVPR program export. ICLR tries its official program export, then the OpenReview Notes API. Truncated program exports are rejected so retrieval can fall back to an earlier year. ICML tries PMLR proceedings first, then OpenReview. NeurIPS tries OpenReview first, then the NeurIPS proceedings. The pipeline checks cached catalogs for updates after seven days. |
-| Semantic Scholar | When the profile has seeds, the Graph API resolves them and fetches their references and citations. The Recommendations API finds related papers from samples of the seed list. The default profile has no seeds. The pipeline still uses the Graph API to enrich candidate citations. |
+| arXiv | The Atom API queries categories from the [profile](../profiles/default.toml). The first run looks back seven days. Later runs resume each category's last successful checkpoint with a one-day overlap. |
+| Conferences | CVPR tries CVF Open Access, the [pinned 2026 mirror](https://github.com/firetix/awesome-cvpr-2026-papers/tree/3d707941cd0a97065f165aec22a8847d3b301a98), then the official program. ICLR tries its official program, then OpenReview. ICML tries PMLR, then OpenReview. NeurIPS tries OpenReview, then its proceedings. The pipeline rejects truncated program exports and checks catalogs again after seven days. |
+| Semantic Scholar | The Graph API enriches candidate citations. Seed-based discovery is optional and off in the default profile. |
 
 The [request client](sources/common.py) spaces requests by host and retries transient errors. If you have a Semantic Scholar API key, set `SEMANTIC_SCHOLAR_API_KEY` in your shell for local runs or add it as a GitHub Actions secret for scheduled runs.
 
-The pipeline can reuse recent candidates and conference catalogs when a source fails. Check `sourceStatus` and `counts` in `feed.json` to see what the run found and selected. If the run has no eligible candidates, it fails before publishing a new feed.
+If a source fails, the pipeline can reuse recent candidates and conference catalogs. Check `sourceStatus` and `counts` in `feed.json`. The run stops if it has no eligible candidates.
 
 ## Seed papers
 
-To choose or update seeds for your feed, follow the [seed paper setup guide](seeds/README.md).
-
-The [Semantic Scholar loader](sources/semantic_scholar.py) resolves the seeds by arXiv ID. For each edition, it uses the date to draw three reproducible samples that each keep about half the resolved seeds. Each sample goes to the Recommendations API as positive examples. The Graph API looks up references and citations for every resolved seed. A paper linked to more than one seed can fill a bridge slot. The seed papers themselves are excluded from the recommendations.
+Use the [seed paper setup guide](seeds/README.md) to configure seeds. The [Semantic Scholar loader](sources/semantic_scholar.py) resolves them by arXiv ID and sends three reproducible half-size samples per edition to the Recommendations API. The Graph API fetches each seed's references and citations. A paper linked to multiple seeds can fill a bridge slot. Seeds are excluded from the picks.
 
 ## Candidate selection and embeddings
 
@@ -35,10 +33,10 @@ flowchart LR
     H --> F
 ```
 
-1. [Merge records](merge.py) that share an external identifier or have a matching normalized title and first author with compatible identifiers. Keep the source evidence and stable paper IDs across editions.
-2. [Build shortlists](select.py) after excluding seeds and papers published in the shared feed in the previous 90 days. Tag titles and abstracts using the profile's keywords. Keep up to 50 candidates per bucket. arXiv prioritizes new arrivals and rotates through categories. Conference lists give each venue room in the shortlist. Semantic Scholar favors papers with recommendation or citation evidence.
-3. Fill in missing abstracts for shortlisted proceedings papers where available, then [embed](embeddings.py) each candidate and seed. The pipeline downloads the SPECTER2 base model and retrieval adapter from Hugging Face and runs them locally on the title and abstract. It stores each 768-dimensional vector as compact integers and reuses it when the paper text and model match. Without a usable embedding, a paper can still rank using its other signals.
-4. Rank and select the edition. For selected CVPR, ICLR, and NeurIPS papers, try to match missing arXiv IDs using the title and first author. Use arXiv metadata when available and keep the source metadata if the fetch fails. Check missing author affiliations for the full shortlist and look up citation links for the candidate pool through Semantic Scholar.
+1. [Merge records](merge.py) by external ID or by normalized title and first author when the IDs do not conflict. Keep source evidence and stable paper IDs.
+2. [Shortlist](select.py) up to 50 candidates per bucket. Exclude seeds and papers shown in the shared feed in the past 90 days. Tag titles and abstracts with profile keywords.
+3. Fetch missing conference abstracts where available. [Embed](embeddings.py) titles and abstracts with SPECTER2. Reuse vectors when the text and model match. Candidates without a vector rank on the remaining signals.
+4. Select the edition, then match selected CVPR, ICLR, and NeurIPS papers with missing arXiv IDs by title and first author. Use arXiv metadata when available. Check affiliations across the shortlist and enrich candidate citations with Semantic Scholar.
 
 ## How scoring works
 
@@ -46,12 +44,12 @@ The [shared selector](../web/src/lib/ranking.ts) adds four weighted signals and 
 
 | Signal | How it is calculated |
 | --- | --- |
-| Interest | The mean cosine similarity to the three closest compatible seed embeddings, or fewer when fewer are available. Without a seed score, the publisher falls back to topic matches. In the browser, saved and finished papers supply a local interest score. If both seed and local scores exist, the browser averages them. |
-| Source quality | For arXiv and conferences, one matching topic contributes 0.5 and two or more reach 1. For Semantic Scholar, the score is the larger of two normalized signals. One rewards papers ranked highly across recommendation calls. The other counts how many distinct seeds are linked by citations or references. |
+| Interest | Average the cosine similarity to up to three closest compatible seeds. The publisher falls back to topic matches. The browser also scores against saved and finished papers and averages the two scores when both exist. |
+| Source quality | arXiv and conferences get 0.5 for one topic match and 1 for two or more. Semantic Scholar uses the higher of the normalized recommendation rank and distinct seed links. |
 | Recency | The score halves every three days for arXiv and every 365 days for the other buckets. If a paper has no publication date, it gets 0.5. |
 | Diversity | A candidate gets less credit when its embedding is similar to a paper already selected for the edition. |
 
-The publisher ranks without a personal reading history. The browser applies local reading history, excludes recently shown, finished, and dismissed papers, and keeps the selected order while the same edition's picks still resolve. Reading history stays on the device.
+The browser excludes recently shown, finished, and dismissed papers. It keeps the order for the same edition while all picks still resolve. Reading history stays on the device.
 
 The selector aims for 10 unique papers per bucket. When the pool allows it, conference picks include at least two papers from each venue, and Semantic Scholar picks cover bridges, references, follow-ups, and recommendations. The last two arXiv slots prefer adjacent topics when available.
 
@@ -90,20 +88,20 @@ Each refresh assigns a new `publicationId` to the feed, candidate pool and publi
 
 ## GitHub Actions refresh
 
-[Refresh ReSearch](../.github/workflows/refresh.yml) runs on Mondays and Thursdays at 14:17 UTC (`17 14 * * 1,4`). Pushes to `main` and manual runs also trigger it. The workflow restores caches, runs tests, fetches the previous publication, and publishes the new website and JSON to GitHub Pages. For the first publication, run **Refresh ReSearch** manually with **Start with an empty feed history** checked. Leave it unchecked for normal refreshes.
+[Refresh ReSearch](../.github/workflows/refresh.yml) runs on Mondays and Thursdays at 14:17 UTC, on pushes to `main`, and on demand. For the first publication, run it manually with **Start with an empty feed history** checked. Leave it unchecked for normal refreshes.
 
-Before deployment, Actions validates the staged feed, candidate pool, state and every declared archive. It requires the scheduled edition for that run, matching publication IDs and a full arXiv and conference allocation at the configured quota. Cached picks count toward the quota. Semantic Scholar is optional. The validator reports source status and conference venue shortages in the log. If validation or the subsequent build fails, Actions skips deployment and Pages continues serving the previous publication.
+Before deploying, Actions checks the feed, candidate pool, state, and declared archives. It requires the expected edition, matching publication IDs, and full arXiv and conference quotas. Cached picks count. If validation or the build fails, Pages keeps serving the previous publication.
 
-After deployment, Actions fetches the same JSON files from Pages and compares a fingerprint of their contents with the validated build. The smoke check retries to allow for propagation. A passing check saves a verification record. Both the record and the original Pages artifact have a 30-day retention period.
+After deploying, Actions checks the public files against the validated build's fingerprint. A passing check saves a verification record. The record and Pages artifact expire after 30 days.
 
-The refresh job summary reports source status, the number of picks per source, and each conference catalog's year, last validated edition date, age and paper count. An age of seven days means the catalog is due for another check. The summary counts enrichment warnings by stage. The refresh log has the individual warnings.
+The run summary lists source status, pick counts, catalog ages, and enrichment warning counts. See the refresh log for individual warnings and venue shortages.
 
-[Check published feed health](../.github/workflows/feed-health.yml) reads the public feed on Tuesdays and Fridays at 14:37 UTC, after the 24-hour grace period for the Monday and Thursday editions. It reports the same details for the live publication and fails if the feed is overdue or unreadable. A new refresh timestamp on an older edition still counts as overdue. Older publications show unknown catalog ages and mark enrichment diagnostics as unavailable.
+[Check published feed health](../.github/workflows/feed-health.yml) runs Tuesdays and Fridays at 14:37 UTC, after the 24-hour grace period. It fails if the public feed is unreadable or its edition is overdue, even if the refresh timestamp is recent.
 
 ### Restore a verified publication
 
-In **Actions → Roll back ReSearch Pages → Run workflow**, use the `main` branch. Leave the run ID blank to restore the latest successful refresh, or enter an earlier successful refresh run ID if you need to undo a publication that passed its smoke check. The source run must have both its Pages artifact and verification record. Runs from before the verification record was added and runs with expired artifacts cannot be restored.
+In **Actions → Roll back ReSearch Pages → Run workflow**, select `main`. Leave the run ID blank for the latest successful refresh, or enter an earlier successful refresh run ID. The source run needs an unexpired Pages artifact and verification record.
 
-The workflow validates the old artifact before deploy, restores the built site and publisher state together, and checks the public files against the original fingerprint. It does not run retrieval or rebuild the site. If the artifact fails validation, the current site stays live. If the public check fails, inspect the rollback run before starting a refresh. Once the restore passes, a normal refresh uses the restored feed and state as its starting point.
+Rollback validates the artifact, redeploys the saved site and publisher state, then checks the public files against the original fingerprint. If the public check fails, inspect the rollback run before refreshing. After a successful rollback, the next refresh uses the restored feed and state.
 
 If you change the schedule, update `on.schedule` in the refresh and feed-health workflows, `SCHEDULE` in [`config.py`](config.py), the hour and minute in [`schedule.py`](schedule.py), and the dashboard's [staleness check](../web/src/lib/feedStatus.ts). The pipeline labels a run with the most recent scheduled edition, so a manual run or push between scheduled times can republish the same edition. [GitHub Actions schedule syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onschedule)
