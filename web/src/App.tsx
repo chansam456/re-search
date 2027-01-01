@@ -346,6 +346,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
   const [publication, setPublication] = useState<Publication | null>(null)
   const [edition, setEdition] = useState<{ pool: Pool; items: Paper[] } | null>(null)
   const [failedRoot, setFailedRoot] = useState<URL | null>(null)
+  const [feedAttempt, retryFeed] = useState(0)
   const activePublication = publication?.root === dataRoot ? publication : null
   const feed = activePublication?.feed
   const pool = activePublication?.pool
@@ -382,7 +383,7 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
       if (!signal.aborted) setFailedRoot(dataRoot)
     })
     return () => controller.abort()
-  }, [dataRoot])
+  }, [dataRoot, feedAttempt])
 
   useEffect(() => {
     if (!feed || pool === undefined) return
@@ -715,7 +716,13 @@ function App({ dataRoot, readingStore, openPreferences, startup, recentHistory }
 
           {fallback && <p role="status">Showing the default edition. Personalization data is unavailable.</p>}
           {feed && <FeedNotices feed={feed} quota={pool?.settings.quota} />}
-          {error && <p className="empty" role="alert">{error}</p>}
+          {error && <div className="feed-notice">
+            <p role="alert">{error}.</p>
+            <button className="theme-button" type="button" onClick={() => {
+              setFailedRoot(null)
+              retryFeed(attempt => attempt + 1)
+            }}>Retry feed</button>
+          </div>}
           {!feed && !error && <p className="empty" role="status">Loading papers…</p>}
           {feed && displayedPapers.length === 0 && (
             <div className="empty">
