@@ -16,8 +16,24 @@
 }
 
 .theme-button:hover { background: var(--raised); }
-.refresh-time, .authors, .metadata, .empty { color: var(--muted); }
-.refresh-time { font-size: .8rem; text-align: right; }
+.feed-dates, .authors, .metadata, .empty { color: var(--muted); }
+.feed-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .15rem .85rem;
+  margin-right: auto;
+  font-size: .8rem;
+}
+.feed-notice {
+  margin: .75rem 0;
+  padding: .7rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: .85rem;
+  background: var(--surface);
+  font-size: .85rem;
+}
+.feed-notice ul { padding-inline-start: 1.2rem; }
+.feed-notice button { margin-top: .45rem; }
 
 main { width: min(100% - 2rem, 55.2rem); margin: 0 auto 5rem; }
 .intro { padding: .6rem 0 1.35rem; text-align: center; }
